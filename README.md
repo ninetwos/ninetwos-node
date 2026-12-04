@@ -59,6 +59,10 @@ console.log(completion.usage); // server-authoritative
 omitted. The default origin is `https://api.ninetwos.com`; set the environment
 variable for staging/local deployments.
 
+`model` is required and caller-selected. The SDK never inserts or substitutes a
+model identity; it sends the caller's value unchanged and the server remains
+authoritative for the models it accepts.
+
 ## API
 
 | Method | Description |
@@ -77,6 +81,7 @@ variable for staging/local deployments.
 ```ts
 const stream = await client.chat.completions.stream(
   {
+    model: 'zuv-0.5',
     messages: [{ role: 'user', content: 'Write a haiku' }],
     max_completion_tokens: 100,
   },

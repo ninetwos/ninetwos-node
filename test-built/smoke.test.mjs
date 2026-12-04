@@ -44,7 +44,7 @@ test('built ESM artifact exposes the SDK and talks to a real HTTP server', async
     const models = await client.models.list();
     assert.equal(models.data[0].id, 'zuv-0.5');
     const completion = await client.chat.completions.create(
-      { messages: [{ role: 'user', content: 'built test' }], max_completion_tokens: 4 },
+      { model: 'caller-selected-model', messages: [{ role: 'user', content: 'built test' }], max_completion_tokens: 4 },
       { idempotencyKey: 'built-smoke' },
     );
     assert.equal(completion.choices[0].message.content, 'built');

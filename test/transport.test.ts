@@ -62,6 +62,19 @@ test('chat completion is typed, server-authoritative and uses an idempotency key
   assert.equal(body.stream, false);
 });
 
+test('caller-selected model is sent unchanged and never replaced', async () => {
+  const key = 'caller-model';
+  const result = await client().chat.completions.create(
+    { ...baseRequest, model: 'caller-selected-model' },
+    { idempotencyKey: key },
+  );
+  const sent = server.requests.find((entry) => entry.path === '/v1/chat/completions');
+  const body = JSON.parse(sent?.body ?? '{}');
+  assert.equal(body.model, 'caller-selected-model');
+  assert.equal(body.model.includes('zuv-0.5'), false);
+  assert.equal(result.model, 'caller-selected-model');
+});
+
 test('same operation replays the stored response without a second dispatch', async () => {
   const sdk = client();
   const key = 'replay-key';

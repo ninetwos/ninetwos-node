@@ -48,6 +48,8 @@ root, so replacing it cannot accidentally change the stable SDK surface.
 ## Contract facts the transport relies on
 
 - `POST /v1/chat/completions` requires `Idempotency-Key` (1–200 chars).
+- `model` is required and caller-selected. The SDK sends it unchanged and never
+  substitutes a model identity or default.
 - The server canonicalises the validated request; the SDK sends only the
   validated fields and normalises `max_tokens` to `max_completion_tokens`.
 - A completed same-key/same-payload replay returns the stored response with

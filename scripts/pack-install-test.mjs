@@ -90,6 +90,7 @@ assert.equal(typeof Ninetwos, 'function');
 const models = await client.models.list();
 assert.equal(models.data[0].id, 'zuv-0.5');
 const completion = await client.chat.completions.create({
+  model: 'caller-selected-model',
   messages: [{ role: 'user', content: 'install test' }],
   max_completion_tokens: 4,
 }, { idempotencyKey: 'installed-smoke' });
@@ -108,6 +109,7 @@ import type { components } from '@ninetwos/sdk/generated';
 
 const client = new NinetwosClient({ apiKey: 'ntw_types', baseUrl: 'http://127.0.0.1:1' });
 const request: Parameters<typeof client.chat.completions.create>[0] = {
+  model: 'caller-selected-model',
   messages: [{ role: 'user', content: 'types' }],
   max_completion_tokens: 1,
 };

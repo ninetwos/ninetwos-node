@@ -22,8 +22,11 @@ export interface StreamOptions {
 }
 
 export interface ChatCompletionBase {
-  /** Defaults to `zuv-0.5`. */
-  model?: string;
+  /**
+   * Caller-selected model identifier. The SDK never substitutes a default;
+   * the server remains authoritative for the models it accepts.
+   */
+  model: string;
   messages: ChatMessage[];
   temperature?: number;
   top_p?: number;

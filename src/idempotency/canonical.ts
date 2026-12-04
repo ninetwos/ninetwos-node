@@ -93,7 +93,7 @@ export function canonicalChatRequest(input: ChatCompletionRequest): CanonicalCha
   const stream = input.stream === true;
   const includeUsage = input.stream_options?.include_usage;
   const request: ChatCompletionRequest = {
-    model: input.model ?? 'zuv-0.5',
+    model: input.model,
     messages: normalizeMessages(input.messages),
     max_completion_tokens: maxCompletionTokens,
     stream,

@@ -69,6 +69,7 @@ interface StoredOperation {
   key: string;
   canonicalPayload: string;
   requestId: string;
+  model: string;
   status: 'processing' | FinalState;
   response?: Record<string, unknown>;
   content: string;
@@ -233,7 +234,7 @@ export class TestServer {
   private finish(op: StoredOperation, state: FinalState): void {
     if (op.status !== 'processing' && op.status !== 'requires_review') return;
     op.status = state;
-    op.response = completionFor(op, 'zuv-0.5');
+    op.response = completionFor(op, op.model);
     const held = this.heldResponses.get(op.key);
     if (held) {
       this.heldResponses.delete(op.key);
@@ -449,6 +450,7 @@ export class TestServer {
         key,
         canonicalPayload: canonical,
         requestId: randomUUID(),
+        model: typeof body.model === 'string' ? body.model : '',
         status: 'processing',
         content:
           behavior.kind === 'normal' ||

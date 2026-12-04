@@ -1,4 +1,5 @@
 import {
+  InvalidResponseError,
   LocalAbortError,
   MissingUsageError,
   NinetwosError,
@@ -279,6 +280,14 @@ export class ChatCompletionStream implements AsyncIterable<ChatStreamEvent> {
         { code: 'missing_usage', requestId: this.requestId, operation: this.operation.toJSON() },
       );
     }
+    const model = this.firstChunk?.model ?? this.operation.request?.model;
+    if (!model) {
+      throw new InvalidResponseError('The stream completed without a model identity.', {
+        code: 'invalid_response',
+        requestId: this.requestId,
+        operation: this.operation.toJSON(),
+      });
+    }
     const choices: ChatCompletionChoice[] = [...this.choices.entries()]
       .sort(([a], [b]) => a - b)
       .map(([index, choice]) => ({
@@ -290,7 +299,7 @@ export class ChatCompletionStream implements AsyncIterable<ChatStreamEvent> {
       id: this.firstChunk?.id ?? this.requestId ?? this.operation.requestId ?? '',
       object: 'chat.completion',
       created: this.firstChunk?.created ?? Math.floor(Date.now() / 1000),
-      model: this.firstChunk?.model ?? this.operation.request?.model ?? 'zuv-0.5',
+      model,
       choices,
       usage: this.lastUsage,
     };
