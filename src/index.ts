@@ -14,8 +14,23 @@ export type {
   OperationReason,
   PendingOperation,
 } from './types/operation.js';
-export { canonicalize, canonicalChatRequest, payloadDigest } from './idempotency/canonical.js';
+export {
+  assertIdempotencyKey,
+  canonicalize,
+  canonicalChatRequest,
+  isValidIdempotencyKey,
+  normalizeStreamOptions,
+  payloadDigest,
+} from './idempotency/canonical.js';
 export type { CanonicalChatRequest } from './idempotency/canonical.js';
+export {
+  effectiveContextWindow,
+  effectiveMaxOutputTokens,
+  modelCapabilities,
+  modelFeature,
+  modelLimits,
+  recommendedMaxOutputTokens,
+} from './capabilities.js';
 export {
   NinetwosError,
   APIError,
@@ -26,6 +41,7 @@ export {
   InsufficientFundsError,
   RateLimitError,
   ServiceUnavailableError,
+  TerminalOutcomeError,
   InternalServerError,
   IdempotencyConflictError,
   RequestInProgressError,
@@ -42,7 +58,7 @@ export {
   MissingUsageError,
   parseRetryAfter,
 } from './errors.js';
-export type { NinetwosErrorOptions, TimeoutPhase } from './errors.js';
+export type { NinetwosErrorOptions, RetryClass, TimeoutPhase } from './errors.js';
 export { ChatCompletionStream } from './streaming/chat-stream.js';
 export type { ChatStreamEvent } from './streaming/chat-stream.js';
 export { FetchTransport } from './transport/fetch-transport.js';
@@ -71,6 +87,11 @@ export type {
   ModelPricing,
   Model,
   ModelList,
+  ContextWindowLimits,
+  MaxOutputTokenLimits,
+  ModelLimits,
+  ModelFeatures,
+  ModelCapabilities,
   RequestLifecycleStatus,
   RequestState,
   UsagePrice,

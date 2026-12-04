@@ -57,10 +57,19 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { NinetwosClient, Ninetwos, SDK_VERSION } from '@ninetwos/sdk';
 
+const CAPS = {
+            version: '1',
+            limits: {
+              context_window: { profile: 32768, serving: 98304, effective: 32768 },
+              max_output_tokens: { profile: 4096, serving: 8192, effective: 4096, recommended: 4096 },
+            },
+            features: { streaming: true, cancellation: true, execution_lookup: true, tool_calls: false, reasoning_effort: null },
+          };
+
 const server = createServer((req, res) => {
   if (req.url === '/v1/models') {
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ object: 'list', data: [{ id: 'zuv-0.5', object: 'model', owned_by: "NINETWO's" }] }));
+    res.end(JSON.stringify({ object: 'list', data: [{ id: 'zuv-0.5', object: 'model', owned_by: "NINETWO's", capabilities: CAPS }] }));
     return;
   }
   if (req.url === '/v1/chat/completions' && req.method === 'POST') {
@@ -89,6 +98,7 @@ assert.equal(SDK_VERSION, '0.1.0-pre.0');
 assert.equal(typeof Ninetwos, 'function');
 const models = await client.models.list();
 assert.equal(models.data[0].id, 'zuv-0.5');
+assert.equal(models.data[0].capabilities.limits.context_window.effective, 32768);
 const completion = await client.chat.completions.create({
   model: 'caller-selected-model',
   messages: [{ role: 'user', content: 'install test' }],

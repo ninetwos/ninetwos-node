@@ -1,0 +1,32 @@
+{
+  "schema_version": "de-00a.v1",
+  "content_type": "text/event-stream",
+  "framing": "data: <json>\\n\\n",
+  "terminal_marker": "data: [DONE]\n\n",
+  "events": [
+    {
+      "name": "chunk",
+      "frame": "data: {\"id\":\"00000000-0000-4000-8000-000000000001\",\"object\":\"chat.completion.chunk\",\"created\":1767225600,\"model\":\"zuv-0.5\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hello\"},\"finish_reason\":null}]}\n\n",
+      "schema": "ChatCompletionChunk"
+    },
+    {
+      "name": "reasoning_passthrough_chunk",
+      "frame": "data: {\"id\":\"00000000-0000-4000-8000-000000000001\",\"object\":\"chat.completion.chunk\",\"created\":1767225600,\"model\":\"zuv-0.5\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"Thinking…\"},\"finish_reason\":null}]}\n\n",
+      "schema": "ChatCompletionChunk (unmodelled backend field)",
+      "note": "Forwarded if emitted by the backend; not accumulated into the stored completion or replay."
+    },
+    {
+      "name": "usage",
+      "frame": "data: {\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":2,\"total_tokens\":10}}\n\n",
+      "schema": "UsageEvent",
+      "condition": "stream_options.include_usage=true"
+    },
+    {
+      "name": "done",
+      "frame": "data: [DONE]\n\n",
+      "schema": "terminal marker",
+      "condition": "emitted only after settlement is confirmed"
+    }
+  ],
+  "error_behaviour": "No SSE error frame is defined. Transport/validation failures produce an HTTP error or a stream error/close; clients must recover via idempotency key and request status."
+}

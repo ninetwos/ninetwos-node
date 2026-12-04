@@ -5,7 +5,7 @@
  * from `src/generated`: DE-00A may replace the generated OpenAPI projection at
  * any time without changing billing-sensitive transport behaviour.
  *
- * Source of truth inspected: ninetwos/ninetwos-platform@f49e10c579af0224d6e2458d3ee83a3223b1fb51
+ * Source of truth inspected: ninetwos/ninetwos-platform@a217bca27ff9e390c8ea3bb7d5e6676ece681e8a (de-00a/public-api-contract)
  */
 
 export type ChatRole = 'system' | 'user' | 'assistant';
@@ -58,7 +58,10 @@ export interface ChatCompletionChoice {
   index: number;
   message: {
     role: string;
-    content: string;
+    /** Final answer text; may be empty/null when the backend emits reasoning separately. */
+    content: string | null;
+    /** Unstable, unmodelled backend passthrough. */
+    reasoning_content?: string;
   };
   finish_reason: string;
 }
@@ -78,6 +81,8 @@ export interface ChatCompletionChunkChoice {
   delta: {
     role?: string;
     content?: string;
+    /** Unstable, unmodelled backend passthrough; not accumulated by the SDK. */
+    reasoning_content?: string;
   };
   finish_reason: string | null;
 }
@@ -97,11 +102,56 @@ export interface ModelPricing {
   output_per_million_tokens: string;
 }
 
+export interface ContextWindowLimits {
+  /** Capability-profile context window; null when unknown. */
+  profile: number | null;
+  /** Serving/release context window; null when unknown. */
+  serving: number | null;
+  /** Safe client context window: min(profile, serving) when both are known. */
+  effective: number | null;
+}
+
+export interface MaxOutputTokenLimits {
+  /** Capability-profile output cap; null when unknown. */
+  profile: number | null;
+  /** Serving/release output cap; null when unknown. */
+  serving: number | null;
+  /** Safe effective cap: min(profile, serving) when both are known. */
+  effective: number | null;
+  /** Recommended client cap; currently equal to effective. */
+  recommended: number | null;
+}
+
+export interface ModelLimits {
+  context_window: ContextWindowLimits;
+  max_output_tokens: MaxOutputTokenLimits;
+}
+
+export interface ModelFeatures {
+  streaming: boolean | null;
+  cancellation: boolean | null;
+  execution_lookup: boolean | null;
+  tool_calls: boolean | null;
+  /** No authoritative reasoning capability flag; null means not advertised. */
+  reasoning_effort: ReasoningEffort | null;
+}
+
+/**
+ * Versioned dynamic capability projection from `GET /v1/models`.
+ * Limits are advisory client-facing values and must not be hardcoded.
+ */
+export interface ModelCapabilities {
+  version: '1';
+  limits: ModelLimits;
+  features: ModelFeatures;
+}
+
 export interface Model {
   id: string;
   object: 'model';
   owned_by: string;
   pricing?: ModelPricing;
+  capabilities: ModelCapabilities;
 }
 
 export interface ModelList {
@@ -188,6 +238,7 @@ export interface ServerErrorEnvelope {
     | {
         code?: string;
         message?: string;
+        details?: Record<string, unknown>;
       }
     | string;
 }

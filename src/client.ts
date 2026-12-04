@@ -3,7 +3,6 @@ import {
   APIError,
   ConnectionError,
   IdempotencyConflictError,
-  InternalServerError,
   InvalidResponseError,
   LocalAbortError,
   NinetwosError,
@@ -14,12 +13,16 @@ import {
   RequestFailedError,
   RequestInProgressError,
   ResponseInterruptedError,
-  ServiceUnavailableError,
+  TerminalOutcomeError,
   TimeoutError,
   isPreDispatchCode,
   operationReasonForError,
 } from './errors.js';
-import { canonicalChatRequest, payloadDigest } from './idempotency/canonical.js';
+import {
+  assertIdempotencyKey,
+  canonicalChatRequest,
+  payloadDigest,
+} from './idempotency/canonical.js';
 import {
   Operation,
   type OperationCallOptions,
@@ -131,22 +134,44 @@ function assertNodeRuntime(): void {
 }
 
 function isAmbiguousRecoverable(error: NinetwosError): boolean {
-  if (error instanceof LocalAbortError || error instanceof IdempotencyConflictError) return false;
+  if (
+    error instanceof LocalAbortError ||
+    error instanceof IdempotencyConflictError ||
+    error instanceof TerminalOutcomeError
+  ) {
+    return false;
+  }
   if (
     error instanceof RequestInProgressError ||
     error instanceof OutcomeUnknownError ||
     error instanceof ResponseInterruptedError ||
-    error instanceof InvalidResponseError
+    error instanceof InvalidResponseError ||
+    error instanceof TimeoutError
   ) {
     return true;
   }
-  if (error instanceof TimeoutError) return true;
   if (error instanceof ConnectionError) return !error.beforeDispatch;
-  if (error instanceof InternalServerError || error instanceof ServiceUnavailableError) {
-    return !isPreDispatchCode(error.code);
-  }
   if (error instanceof APIError) {
-    return (error.status ?? 0) >= 500 && !isPreDispatchCode(error.code);
+    // 429 is handled by the transport retry policy. A conflict is never
+    // retried. Post-admission errors carry X-Request-Id and can be recovered
+    // through request status + same-key replay.
+    if (error.status === 429) return false;
+    if (error.requestId) {
+      return (
+        error.retryClass !== 'no' &&
+        error.retryClass !== 'new_key' &&
+        error.retryClass !== 'operator'
+      );
+    }
+    // Without an id, retryable 5xx classes can safely replay the same key to
+    // discover whether an execution was established. Availability failures
+    // are excluded because they are known pre-dispatch outcomes.
+    if (error.retryClass === 'poll_request') return true;
+    return (
+      error.retryClass === 'same_key_after_delay' &&
+      (error.status ?? 0) >= 500 &&
+      !isPreDispatchCode(error.code)
+    );
   }
   return false;
 }
@@ -261,9 +286,7 @@ export class NinetwosClient implements OperationHost {
   ): Operation {
     const { canonicalPayload, payloadDigest: digest, request } = canonicalChatRequest(params);
     const idempotencyKey = options?.idempotencyKey ?? randomUUID();
-    if (idempotencyKey.length < 1 || idempotencyKey.length > 200) {
-      throw new TypeError('idempotencyKey must be between 1 and 200 characters.');
-    }
+    assertIdempotencyKey(idempotencyKey);
     const existing = this.records.get(idempotencyKey);
     if (existing) {
       if (existing.operation.payloadDigest !== digest) {
@@ -304,9 +327,7 @@ export class NinetwosClient implements OperationHost {
   /** @internal */
   _restoreOperation(state: PendingOperation): Operation {
     if (state.version !== 1) throw new TypeError('Unsupported pending operation version.');
-    if (!state.idempotencyKey || state.idempotencyKey.length > 200) {
-      throw new TypeError('Invalid idempotency key in pending operation.');
-    }
+    assertIdempotencyKey(state.idempotencyKey);
     const digest = payloadDigest(state.canonicalPayload);
     if (digest !== state.payloadDigest) {
       throw new IdempotencyConflictError(

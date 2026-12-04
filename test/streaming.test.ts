@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   LocalAbortError,
+  MissingUsageError,
   NinetwosClient,
   ReconciliationRequiredError,
   StreamInterruptedError,
@@ -30,6 +31,7 @@ const request = {
   model: 'zuv-0.5',
   messages: [{ role: 'user' as const, content: 'Stream this' }],
   max_completion_tokens: 20,
+  stream_options: { include_usage: true },
 };
 
 test('streaming yields chunks, authoritative usage and terminal completion', async () => {
@@ -71,6 +73,27 @@ test('streaming yields chunks, authoritative usage and terminal completion', asy
   assert.equal(replay.id, completion.id);
   assert.deepEqual(replay.usage, completion.usage);
   assert.equal(server.dispatchCount(key), 1);
+});
+
+test('include_usage=false is preserved and does not fabricate usage', async () => {
+  const key = 'stream-no-usage';
+  server.setBehavior(key, {
+    kind: 'stream',
+    chunks: ['Hello'],
+    usage: { prompt_tokens: 11, completion_tokens: 1, total_tokens: 12 },
+  });
+  const stream = await client().chat.completions.stream(
+    { ...request, stream_options: { include_usage: false } },
+    { idempotencyKey: key },
+  );
+  const types: string[] = [];
+  for await (const event of stream) types.push(event.type);
+  assert.deepEqual(types, ['chunk', 'chunk', 'done']);
+  assert.equal(stream.usage, undefined);
+  await assert.rejects(stream.finalCompletion(), (error: unknown) => {
+    assert.ok(error instanceof MissingUsageError);
+    return true;
+  });
 });
 
 test('interrupted stream surfaces partial evidence and never blind-restarts', async () => {

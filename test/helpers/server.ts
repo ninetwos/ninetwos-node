@@ -1,6 +1,36 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
+
+const capabilityFixture = JSON.parse(
+  readFileSync(new URL('../../openapi/fixtures/model-capabilities.json', import.meta.url), 'utf8'),
+) as {
+  discovery_examples: {
+    commercial: Record<string, unknown>;
+    enterprise: Record<string, unknown>;
+  };
+};
+const COMMERCIAL_CAPABILITIES = capabilityFixture.discovery_examples.commercial;
+
+function isIdempotencyKey(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= 200 &&
+    !/[\p{Cc}\s]/u.test(value)
+  );
+}
+
+function validStreamOptions(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  for (const key of Object.keys(candidate)) {
+    if (key !== 'include_usage') return false;
+  }
+  return !('include_usage' in candidate) || typeof candidate.include_usage === 'boolean';
+}
 
 export interface TestUsage {
   prompt_tokens: number;
@@ -23,6 +53,13 @@ export type ChatBehavior =
       status: number;
       body: unknown;
       headers?: Record<string, string>;
+    }
+  | {
+      kind: 'post-admission-error';
+      status: number;
+      body: unknown;
+      headers?: Record<string, string>;
+      finalState?: FinalState;
     }
   | {
       kind: 'rate-limit-then-normal';
@@ -143,6 +180,7 @@ function sendJson(
   res.writeHead(status, {
     'content-type': 'application/json',
     'content-length': Buffer.byteLength(payload),
+    'cache-control': 'private, no-store',
     ...headers,
   });
   res.end(payload);
@@ -272,6 +310,7 @@ export class TestServer {
             id: 'zuv-0.5',
             object: 'model',
             owned_by: "NINETWO's",
+            capabilities: COMMERCIAL_CAPABILITIES,
             pricing: {
               currency: 'USD',
               input_per_million_tokens: '$1.00',
@@ -292,7 +331,7 @@ export class TestServer {
       const data = completed.map((op) => ({
         id: randomUUID(),
         execution_id: op.requestId,
-        model: { id: 'zuv-0.5', name: 'Zuv 0.5' },
+        model: { id: op.model, name: op.model === 'zuv-0.5' ? 'Zuv 0.5' : op.model },
         usage: op.usage,
         finish_reason: op.finishReason,
         outcome: 'completed',
@@ -374,9 +413,12 @@ export class TestServer {
         return;
       }
       const key = String(req.headers['idempotency-key'] ?? '');
-      if (!key || key.length > 200) {
+      if (!isIdempotencyKey(key)) {
         sendJson(res, 400, {
-          error: { code: 'idempotency_key_required', message: 'Supply an Idempotency-Key header.' },
+          error: {
+            code: 'idempotency_key_required',
+            message: 'Supply an Idempotency-Key header (1–200 printable, non-whitespace characters).',
+          },
         });
         return;
       }
@@ -385,6 +427,21 @@ export class TestServer {
         body = JSON.parse(raw) as Record<string, unknown>;
       } catch {
         sendJson(res, 400, { error: { code: 'invalid_json', message: 'Invalid JSON body.' } });
+        return;
+      }
+      if (typeof body.model !== 'string' || body.model.length === 0) {
+        sendJson(res, 400, {
+          error: { code: 'invalid_model', message: 'A model is required.' },
+        });
+        return;
+      }
+      if (!validStreamOptions(body.stream_options)) {
+        sendJson(res, 400, {
+          error: {
+            code: 'invalid_stream_options',
+            message: 'stream_options must contain only a boolean include_usage.',
+          },
+        });
         return;
       }
       const canonical = canonicalize(body);
@@ -473,6 +530,15 @@ export class TestServer {
       this.operations.set(key, op);
       this.byRequestId.set(op.requestId, op);
 
+      if (behavior.kind === 'post-admission-error') {
+        this.finish(op, behavior.finalState ?? 'failed');
+        sendJson(res, behavior.status, behavior.body, {
+          ...behavior.headers,
+          'X-Request-Id': op.requestId,
+        });
+        return;
+      }
+
       if (behavior.kind === 'drop-before-headers') {
         this.scheduleCompletion(op, behavior.completeAfterMs ?? 50, behavior.finalState ?? 'completed');
         req.socket.destroy();
@@ -484,13 +550,17 @@ export class TestServer {
         return;
       }
 
-      const model = typeof body.model === 'string' ? body.model : 'zuv-0.5';
+      const model = typeof body.model === 'string' ? body.model : '';
       if (body.stream === true) {
         const streamBehavior: Extract<ChatBehavior, { kind: 'stream' | 'stream-interrupt' }> =
           behavior.kind === 'stream' || behavior.kind === 'stream-interrupt'
             ? behavior
             : { kind: 'stream', chunks: [op.content], usage: op.usage, finishReason: op.finishReason };
-        await this.handleStream(res, op, streamBehavior, model);
+        const includeUsage =
+          typeof body.stream_options === 'object' &&
+          body.stream_options !== null &&
+          (body.stream_options as Record<string, unknown>).include_usage === true;
+        await this.handleStream(res, op, streamBehavior, model, includeUsage);
         return;
       }
 
@@ -521,10 +591,11 @@ export class TestServer {
     op: StoredOperation,
     behavior: Extract<ChatBehavior, { kind: 'stream' | 'stream-interrupt' }>,
     model: string,
+    includeUsage: boolean,
   ): Promise<void> {
     res.writeHead(200, {
       'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
+      'cache-control': 'private, no-store',
       connection: 'keep-alive',
       'x-request-id': op.requestId,
     });
@@ -566,7 +637,7 @@ export class TestServer {
       model,
       choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
     });
-    await write({ usage: op.usage });
+    if (includeUsage) await write({ usage: op.usage });
     this.finish(op, 'completed');
     if (!res.destroyed && !res.writableEnded) {
       res.write('data: [DONE]\n\n');

@@ -1,12 +1,22 @@
 import type { PendingOperation, OperationReason } from './types/operation.js';
 import type { RequestLifecycleStatus, RequestState } from './types/api.js';
 
+export type RetryClass =
+  | 'no'
+  | 'same_key'
+  | 'same_key_after_delay'
+  | 'new_key'
+  | 'poll_request'
+  | 'operator';
+
 export interface NinetwosErrorOptions {
   code: string;
   status?: number;
   requestId?: string;
   headers?: Headers;
   body?: unknown;
+  /** Optional structured details from the coded error envelope. */
+  details?: Record<string, unknown>;
   cause?: unknown;
   retryable?: boolean;
   /** True when the request may have reached the server and its outcome is unknown. */
@@ -21,6 +31,7 @@ export class NinetwosError extends Error {
   readonly requestId: string | undefined;
   readonly headers: Headers | undefined;
   readonly body: unknown;
+  readonly details: Record<string, unknown> | undefined;
   readonly retryable: boolean;
   readonly ambiguous: boolean;
   operation: PendingOperation | undefined;
@@ -33,6 +44,7 @@ export class NinetwosError extends Error {
     this.requestId = options.requestId;
     this.headers = options.headers;
     this.body = options.body;
+    this.details = options.details;
     this.retryable = options.retryable ?? false;
     this.ambiguous = options.ambiguous ?? false;
     this.operation = options.operation;
@@ -51,8 +63,12 @@ export class NinetwosError extends Error {
 
 /** HTTP 4xx/5xx response from the API. */
 export class APIError extends NinetwosError {
-  constructor(message: string, options: NinetwosErrorOptions) {
+  /** Retry guidance from the qualified public error catalogue. */
+  readonly retryClass: RetryClass | undefined;
+
+  constructor(message: string, options: NinetwosErrorOptions & { retryClass?: RetryClass }) {
     super(message, options);
+    this.retryClass = options.retryClass ?? retryClassForCode(options.code);
   }
 }
 
@@ -95,6 +111,18 @@ export class RateLimitError extends APIError {
   }
 }
 
+/** Released/rejected terminal execution; a new logical key is required. */
+export class TerminalOutcomeError extends APIError {
+  constructor(message: string, options: NinetwosErrorOptions) {
+    super(message, {
+      ...options,
+      code: options.code || 'terminal_outcome',
+      retryable: false,
+      ambiguous: false,
+    });
+  }
+}
+
 export class ServiceUnavailableError extends APIError {
   constructor(message: string, options: NinetwosErrorOptions) {
     super(message, { ...options, code: options.code || 'service_unavailable' });
@@ -108,7 +136,7 @@ export class InternalServerError extends APIError {
 }
 
 /** Same idempotency key was used with a different canonical payload. */
-export class IdempotencyConflictError extends NinetwosError {
+export class IdempotencyConflictError extends APIError {
   readonly idempotencyKey: string | undefined;
   readonly existingPayloadDigest: string | undefined;
   readonly attemptedPayloadDigest: string | undefined;
@@ -129,7 +157,7 @@ export class IdempotencyConflictError extends NinetwosError {
 }
 
 /** The same logical operation is already executing on the server. */
-export class RequestInProgressError extends NinetwosError {
+export class RequestInProgressError extends APIError {
   constructor(message: string, options: NinetwosErrorOptions) {
     super(message, {
       ...options,
@@ -141,7 +169,7 @@ export class RequestInProgressError extends NinetwosError {
 }
 
 /** The server accepted the request but the outcome must be reconciled. */
-export class OutcomeUnknownError extends NinetwosError {
+export class OutcomeUnknownError extends APIError {
   constructor(message: string, options: NinetwosErrorOptions) {
     super(message, {
       ...options,
@@ -315,6 +343,7 @@ export function parseRetryAfter(value: string | null): number | undefined {
 interface ErrorBody {
   code?: string;
   message?: string;
+  details?: Record<string, unknown>;
 }
 
 function extractErrorBody(body: unknown): ErrorBody {
@@ -326,34 +355,130 @@ function extractErrorBody(body: unknown): ErrorBody {
       return {
         code: typeof record.code === 'string' ? record.code : undefined,
         message: typeof record.message === 'string' ? record.message : undefined,
+        details:
+          record.details && typeof record.details === 'object' && !Array.isArray(record.details)
+            ? (record.details as Record<string, unknown>)
+            : undefined,
       };
     }
     const record = body as Record<string, unknown>;
     return {
       code: typeof record.code === 'string' ? record.code : undefined,
       message: typeof record.message === 'string' ? record.message : undefined,
+      details:
+        record.details && typeof record.details === 'object' && !Array.isArray(record.details)
+          ? (record.details as Record<string, unknown>)
+          : undefined,
     };
   }
   return {};
 }
 
+const RETRY_CLASS_BY_CODE: Readonly<Record<string, RetryClass>> = {
+  invalid_json: 'no',
+  invalid_model: 'no',
+  invalid_messages: 'no',
+  invalid_message_role: 'no',
+  invalid_message_content: 'no',
+  invalid_max_completion_tokens: 'no',
+  invalid_temperature: 'no',
+  invalid_top_p: 'no',
+  invalid_stop: 'no',
+  invalid_reasoning_effort: 'no',
+  invalid_stream_options: 'no',
+  invalid_request: 'no',
+  idempotency_key_required: 'no',
+  idempotency_conflict: 'no',
+  context_window_exceeded: 'no',
+  invalid_key: 'no',
+  unauthenticated: 'no',
+  credential_expired_or_revoked: 'no',
+  scope_denied: 'no',
+  forbidden: 'no',
+  model_not_authorized: 'no',
+  capability_denied: 'no',
+  organization_unavailable: 'no',
+  project_unavailable: 'no',
+  personal_owner_access_removed: 'no',
+  access_denied: 'no',
+  invalid_id: 'no',
+  not_found: 'no',
+  invalid_date: 'no',
+  invalid_key_filter: 'no',
+  insufficient_funds: 'no',
+  payment_required: 'no',
+  execution_in_progress: 'same_key_after_delay',
+  execution_already_processing: 'same_key_after_delay',
+  terminal_outcome: 'new_key',
+  conflict: 'no',
+  rate_limit_exceeded: 'same_key_after_delay',
+  rate_limited: 'same_key_after_delay',
+  concurrency_limit: 'same_key_after_delay',
+  model_unavailable: 'same_key_after_delay',
+  serving_unavailable: 'same_key_after_delay',
+  serving_revision_mismatch: 'operator',
+  streaming_unavailable: 'same_key_after_delay',
+  tokenizer_unavailable: 'same_key_after_delay',
+  completed_evidence_unavailable: 'same_key_after_delay',
+  reservation_unconfirmed: 'same_key_after_delay',
+  inference_unavailable: 'new_key',
+  inference_outcome_unknown: 'poll_request',
+  payload_too_large: 'no',
+  service_unavailable: 'same_key_after_delay',
+  request_failed: 'no',
+};
+
+export function retryClassForCode(code: string | undefined): RetryClass | undefined {
+  return code === undefined ? undefined : RETRY_CLASS_BY_CODE[code];
+}
+
+/**
+ * Codes that are known to be resolved before a new execution can be
+ * dispatched. They must not trigger automatic same-key recovery.
+ */
 const PRE_DISPATCH_CODES = new Set([
   'invalid_json',
+  'invalid_model',
+  'invalid_messages',
+  'invalid_message_role',
+  'invalid_message_content',
+  'invalid_max_completion_tokens',
+  'invalid_temperature',
+  'invalid_top_p',
+  'invalid_stop',
+  'invalid_reasoning_effort',
+  'invalid_stream_options',
+  'invalid_request',
+  'idempotency_key_required',
+  'idempotency_conflict',
+  'context_window_exceeded',
   'invalid_key',
+  'unauthenticated',
   'credential_expired_or_revoked',
   'scope_denied',
+  'forbidden',
   'model_not_authorized',
+  'capability_denied',
+  'organization_unavailable',
+  'project_unavailable',
+  'personal_owner_access_removed',
+  'access_denied',
+  'invalid_id',
+  'not_found',
+  'invalid_date',
+  'invalid_key_filter',
+  'insufficient_funds',
+  'payment_required',
+  'terminal_outcome',
+  'conflict',
+  'payload_too_large',
+  'request_failed',
+  'inference_unavailable',
+  'serving_revision_mismatch',
   'model_unavailable',
   'serving_unavailable',
-  'serving_revision_mismatch',
   'streaming_unavailable',
   'tokenizer_unavailable',
-  'capability_denied',
-  'context_window_exceeded',
-  'idempotency_key_required',
-  'rate_limit_exceeded',
-  'concurrency_limit',
-  'insufficient_funds',
 ]);
 
 export function isPreDispatchCode(code: string | undefined): boolean {
@@ -383,6 +508,7 @@ export function errorFromResponse(input: {
     requestId,
     headers,
     body,
+    ...(extracted.details !== undefined ? { details: extracted.details } : {}),
     retryable: false,
     ambiguous: !isPreDispatchCode(code),
   };
@@ -393,8 +519,11 @@ export function errorFromResponse(input: {
   if (status === 403) return new PermissionError(message, base);
   if (status === 404) return new NotFoundError(message, base);
   if (status === 409) {
-    if (code === 'execution_in_progress') {
+    if (code === 'execution_in_progress' || code === 'execution_already_processing') {
       return new RequestInProgressError(message, { ...base, code });
+    }
+    if (code === 'terminal_outcome') {
+      return new TerminalOutcomeError(message, { ...base, code });
     }
     if (
       code === 'idempotency_conflict' ||
@@ -408,6 +537,9 @@ export function errorFromResponse(input: {
   if (status === 429) {
     return new RateLimitError(message, { ...base, code: code ?? 'rate_limit_exceeded', retryAfterMs });
   }
+  if (status === 413) {
+    return new InvalidRequestError(message, { ...base, code: code ?? 'payload_too_large' });
+  }
   if (status === 503) {
     if (code === 'inference_outcome_unknown') {
       return new OutcomeUnknownError(message, { ...base, code });
@@ -415,7 +547,7 @@ export function errorFromResponse(input: {
     return new ServiceUnavailableError(message, {
       ...base,
       code: code ?? 'service_unavailable',
-      retryable: isPreDispatchCode(code),
+      retryable: false,
     });
   }
   if (status >= 500) {

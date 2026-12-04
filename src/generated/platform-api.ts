@@ -1,9 +1,9 @@
 /**
  * GENERATED FILE — DO NOT EDIT.
  *
- * Source: ninetwos/ninetwos-platform@f49e10c579af0224d6e2458d3ee83a3223b1fb51
- * Spec: openapi/platform-f49e10c579af0224d6e2458d3ee83a3223b1fb51.openapi.yaml
- * Spec SHA-256: 6c4f41558df2bb750e83df0ad1ba179cd416a693af39fa6644ef28f95dd9ff94
+ * Source: ninetwos/ninetwos-platform@a217bca27ff9e390c8ea3bb7d5e6676ece681e8a
+ * Spec: openapi/platform-a217bca27ff9e390c8ea3bb7d5e6676ece681e8a.openapi.yaml
+ * Spec SHA-256: b971f22687138cdd1421c3b6c074acd4675004d927d5b746982c24291e615b9e
  * Generator: openapi-typescript@7.13.0
  *
  * Regenerate with: npm run generate:types
@@ -24,34 +24,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List available models
-         * @description Returns only models that completed the deployment, availability, entitlement and discoverability lifecycle. Empty by default; internal acceptance does not imply public discovery.
+         * List publicly discoverable models
+         * @description Returns only models that completed deployment, availability, organisation/project entitlement, public-discovery activation and tokenizer readiness. The safe default is an empty list. Pricing is included only when an active customer tariff exists.
          */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description List of models */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /** @example list */
-                            object?: string;
-                            data?: components["schemas"]["Model"][];
-                        };
-                    };
-                };
-                401: components["responses"]["Unauthorized"];
-            };
-        };
+        get: operations["listModels"];
         put?: never;
         post?: never;
         delete?: never;
@@ -70,68 +46,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Create a chat completion
-         * @description OpenAI-compatible chat completion with prepaid financial reservation.
-         *     Requires Idempotency-Key header for paid requests.
-         *     No GPU execution before a confirmed reservation.
+         * Create a metered chat completion
+         * @description OpenAI-compatible chat completion with prepaid financial reservation. The request is tokenized by the pinned serving tokenizer, reserved, dispatched, and settled from verified terminal usage. `Idempotency-Key` is required for every request, including retries and streaming.
+         *     Streaming responses are SSE. Each `data:` frame is a JSON `ChatCompletionChunk`, optionally a `UsageEvent` when `stream_options.include_usage=true`, followed by `data: [DONE]` only after settlement. There is no SSE error frame; failures surface as an HTTP error or a stream error/close and must be recovered through the idempotency key and request status.
          */
-        post: {
-            parameters: {
-                query?: never;
-                header: {
-                    /** @description Unique key for idempotent request processing */
-                    "Idempotency-Key": string;
-                };
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": components["schemas"]["ChatCompletionRequest"];
-                };
-            };
-            responses: {
-                /** @description Chat completion */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ChatCompletion"];
-                        "text/event-stream": string;
-                    };
-                };
-                400: components["responses"]["BadRequest"];
-                401: components["responses"]["Unauthorized"];
-                /** @description Insufficient funds */
-                402: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description Rate limit exceeded */
-                429: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description Model unavailable */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
+        post: operations["createChatCompletion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -146,40 +65,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get request status
-         * @description Return the authorised state of an inference request.
+         * Get customer-facing request state
+         * @description Returns the authorised state of an inference execution. The id is the gateway execution id from `X-Request-Id` or the completion `id`. Internal state-machine names are never exposed.
          */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Request state */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["RequestState"];
-                    };
-                };
-                /** @description Request not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
+        get: operations["getRequest"];
         put?: never;
         post?: never;
         delete?: never;
@@ -196,39 +85,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get usage history
-         * @description Return project-scoped inference usage and charge history from immutable metering records.
+         * List metered inference usage and charge history
+         * @description Project-scoped immutable metering. `summary` is the authoritative aggregate for the requested window and optional credential filter; `data` contains the newest 100 records in that same window. Dates are inclusive UTC calendar days.
          */
-        get: {
-            parameters: {
-                query?: {
-                    from?: string;
-                    to?: string;
-                    /** @description Optional credential ID filter. Must belong to the authenticated project. */
-                    key?: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Usage records and the authoritative aggregate for the same window */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /** @example list */
-                            object?: string;
-                            summary?: components["schemas"]["UsageSummary"];
-                            data?: components["schemas"]["MeteringRecord"][];
-                        };
-                    };
-                };
-            };
-        };
+        get: operations["listUsage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -237,7 +97,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/credits/summary": {
+    "/api/v1/status": {
         parameters: {
             query?: never;
             header?: never;
@@ -245,1285 +105,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get organisation credit balances
-         * @description Purchased and promotional balances from the authoritative ledger and verified provenance. Requires an organisation owner or administrator session.
+         * Check API key/service status
+         * @description Metered diagnostic endpoint. It records an admission telemetry row and does not imply inference, ledger or commercial readiness.
          */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Credit summary */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditSummary"];
-                    };
-                };
-                401: components["responses"]["Unauthorized"];
-                /** @description Ledger unavailable; balances are not fabricated */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-            };
-        };
+        get: operations["getStatus"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/credits/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get credit history */
-        get: {
-            parameters: {
-                query?: {
-                    limit?: number;
-                    cursor?: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Credit history page */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            items?: components["schemas"]["CreditHistoryItem"][];
-                            nextCursor?: string | null;
-                        };
-                    };
-                };
-                400: components["responses"]["BadRequest"];
-                401: components["responses"]["Unauthorized"];
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/credits/codes/redeem": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Redeem a promotional code for the selected organisation
-         * @description Definitive success is returned only after the Formance credit is verified. Pending outcomes are recoverable by redemption id.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header: {
-                    "Idempotency-Key": string;
-                };
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        code: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Redemption applied or not completed */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["RedemptionResponse"];
-                    };
-                };
-                /** @description Redemption pending ledger confirmation */
-                202: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["RedemptionResponse"];
-                    };
-                };
-                /** @description Invalid code (neutral error) */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-                401: components["responses"]["Unauthorized"];
-                /** @description Idempotency conflict */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-                /** @description Too many attempts */
-                429: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-                /** @description Credit issuance disabled or ledger unavailable */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/credits/redemptions/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get a redemption status */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Redemption status */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["RedemptionResponse"];
-                    };
-                };
-                /** @description Not found in this organisation */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/grants": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List grants (platform permission required) */
-        get: {
-            parameters: {
-                query?: {
-                    organizationId?: string;
-                    state?: string;
-                    limit?: number;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Grant register */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Platform permission required */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        /** Request a manual grant */
-        post: {
-            parameters: {
-                query?: never;
-                header: {
-                    "Idempotency-Key": string;
-                };
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": components["schemas"]["ManualGrantRequest"];
-                };
-            };
-            responses: {
-                /** @description Grant requested or approved by explicit policy */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                400: components["responses"]["BadRequest"];
-                /** @description Platform permission or approved operator policy required */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/grants/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get grant detail and immutable evidence */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Grant detail */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/grants/{id}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve or reject a pending grant */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        decision: "approved" | "rejected";
-                        explanation: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Decision recorded */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Self-approval or permission denied */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-                /** @description Grant is not pending */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/grants/{id}/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Revoke unspent promotional credit */
-        post: {
-            parameters: {
-                query?: never;
-                header: {
-                    "Idempotency-Key": string;
-                };
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        reason: string;
-                        approvalReference: string;
-                        /** @description Integer USD/9 units; defaults to all unreserved credit */
-                        amountUnits?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Revocation submitted */
-                202: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Permission denied */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-                /** @description No unreserved promotional credit */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/campaigns": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List campaigns */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Campaign register */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        put?: never;
-        /** Create a draft campaign */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        name: string;
-                        /** @enum {string} */
-                        kind: "welcome" | "promotion" | "service" | "referral" | "partner" | "correction" | "manual";
-                        grantAmountUnits?: string;
-                        minAmountUnits?: string;
-                        maxAmountUnits?: string;
-                        approvedBudgetUnits?: string;
-                        /** Format: date-time */
-                        startsAt?: string;
-                        /** Format: date-time */
-                        endsAt?: string;
-                        expiryPolicy?: Record<string, never>;
-                        eligibilityPolicy?: Record<string, never>;
-                        maxRedemptions?: number;
-                        maxRedemptionsPerOrg?: number;
-                        maxGrantsPerOrg?: number;
-                    };
-                };
-            };
-            responses: {
-                /** @description Draft campaign created */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Permission denied */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/codes/generate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Generate codes and return plaintext once */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        /** Format: uuid */
-                        campaignId: string;
-                        count: number;
-                        maxRedemptions: number;
-                        prefix?: string;
-                        /** Format: date-time */
-                        startsAt?: string;
-                        /** Format: date-time */
-                        endsAt?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Plaintext codes (only response where they appear) */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Permission denied */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/codes/{id}/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Revoke a redemption code */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        reason: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Code revoked */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Permission denied */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/reconciliation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List reconciliation runs */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Reconciliation history */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        put?: never;
-        /** Run bounded reconciliation against Formance */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Reconciliation result */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Ledger unavailable */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["CreditError"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/overview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Credit operations overview */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Authoritative credit projections */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/approvals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Pending grant and revocation approvals */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Pending approvals */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/campaigns/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Submit, review, activate, pause or close a campaign */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Campaign updated */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/codes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List redemption-code metadata (never plaintext) */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Code register */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/service-principals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Create a scoped workload identity and return its token once */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Service principal created */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/service-principals/{id}/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Revoke a workload identity */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Service principal revoked */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/expiry-actions/{id}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Independently approve or reject a requested revocation */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Revocation decision recorded */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/activation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Append a suspend event or consume an owner approval for activate/resume */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Control event recorded */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/program/policies": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve a canonical programme policy revision and digest */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Programme policy revision recorded */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/activation/approvals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Record a programme-owner activation/resume approval bound to the current policy digest */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Owner approval recorded */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/activation/approvals/{id}/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Revoke an unconsumed owner activation approval */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Approval revoked */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/campaigns/exceptions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List over-budget recovery exceptions */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Campaign recovery exceptions */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/campaigns/exceptions/{id}/resolve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Resolve an over-budget recovery exception by increasing budget or closing the campaign */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Exception resolved */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/codes/batches": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List one-time code-generation batches for lost-response recovery */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Code batches */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/credits/codes/batches/{id}/invalidate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Invalidate an unredeemed code batch before regeneration */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Batch invalidated and its active codes revoked */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/internal/credits/system-grants": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Scoped workload issuance against an approved campaign */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Grant created or replayed */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
         delete?: never;
         options?: never;
         head?: never;
@@ -1534,83 +121,188 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ModelList: {
+            /** @enum {string} */
+            object: "list";
+            data: components["schemas"]["Model"][];
+        };
         Model: {
             /** @example zuv-0.5 */
-            id?: string;
-            /** @example model */
-            object?: string;
-            /** @example NINETWO's */
-            owned_by?: string;
-            /** @description Active customer price; cached and uncached input use the same rate. */
-            pricing?: {
-                /** @example USD */
-                currency?: string;
-                /** @example $1.25 */
-                input_per_million_tokens?: string;
-                /** @example $2.85 */
-                output_per_million_tokens?: string;
+            id: string;
+            /** @enum {string} */
+            object: "model";
+            /** @example NINETWO’s */
+            owned_by: string;
+            pricing?: components["schemas"]["Pricing"];
+            capabilities: components["schemas"]["ModelCapabilities"];
+        } & {
+            [key: string]: unknown;
+        };
+        ModelCapabilities: {
+            /**
+             * @description Capability projection schema version.
+             * @enum {string}
+             */
+            version: "1";
+            limits: {
+                context_window: {
+                    /** @description Capability-profile context window. */
+                    profile: number | null;
+                    /** @description Serving/release context window. */
+                    serving: number | null;
+                    /** @description Safe client context window; min(profile, serving) when both known. */
+                    effective: number | null;
+                };
+                max_output_tokens: {
+                    /** @description Capability-profile output cap. */
+                    profile: number | null;
+                    /** @description Serving/release output cap. */
+                    serving: number | null;
+                    /** @description Safe effective cap; min(profile, serving) when both known. */
+                    effective: number | null;
+                    /** @description Recommended client cap; currently equal to effective. */
+                    recommended: number | null;
+                };
+            };
+            features: {
+                streaming: boolean | null;
+                cancellation: boolean | null;
+                execution_lookup: boolean | null;
+                tool_calls: boolean | null;
+                /**
+                 * @description No authoritative reasoning capability flag; null means not advertised.
+                 * @enum {string|null}
+                 */
+                reasoning_effort: null;
             };
         };
-        ChatCompletionRequest: {
+        /** @description Exact decimal strings; cached and uncached input use the same rate. */
+        Pricing: {
+            /** @enum {string} */
+            currency: "USD";
+            /** @example $1.25 */
+            input_per_million_tokens: string;
+            /** @example $2.85 */
+            output_per_million_tokens: string;
+        };
+        /** @description Supply `max_completion_tokens` (canonical) or `max_tokens` (alias). Unknown top-level fields are accepted and ignored for validation and idempotency; `stream_options` is hashed as supplied. */
+        ChatCompletionRequest: ({
             /** @enum {string} */
             model: "zuv-0.5";
-            messages: {
-                /** @enum {string} */
-                role: "system" | "user" | "assistant";
-                content: string;
-            }[];
-            max_completion_tokens: number;
+            messages: components["schemas"]["Message"][];
+            /** @description Canonical output cap. Required unless `max_tokens` is supplied. The upper bound is dynamic: it is resolved from the caller's capability profile (commercial default 4096; enterprise/government profiles may differ). It is not a fixed protocol constant. If both this and `max_tokens` are present, this value wins; a conflict is not rejected. A present non-null invalid value does not fall back to `max_tokens`. */
+            max_completion_tokens?: number;
+            /** @description Compatibility alias for `max_completion_tokens`, accepted for OpenAI editor clients. Used only when `max_completion_tokens` is absent or null. Normalized to `max_completion_tokens` before idempotency hashing, so the two spellings are equivalent. */
+            max_tokens?: number;
             temperature?: number;
             top_p?: number;
             stop?: string[];
-            /** @default false */
+            /**
+             * @description Only the literal boolean `true` enables streaming.
+             * @default false
+             */
             stream: boolean;
+            /** @description Only `include_usage` is supported. Unknown properties and non-boolean `include_usage` values are rejected with `invalid_stream_options`. */
             stream_options?: {
-                include_usage?: boolean;
+                /**
+                 * @description When true, an SSE `UsageEvent` frame is emitted before `[DONE]`. The gateway always obtains usage from serving for settlement; this flag controls client-visible forwarding.
+                 * @default false
+                 */
+                include_usage: boolean;
             };
+            /**
+             * @description Optional model-native reasoning level. Passed to the serving chat template and dispatch when supplied. Other values are rejected. It is part of the canonical idempotency payload. The serving runtime may apply an independent reasoning budget; no separate reasoning-token accounting is exposed.
+             * @enum {string}
+             */
+            reasoning_effort?: "low" | "xhigh";
+        } & {
+            [key: string]: unknown;
+        }) | unknown | unknown;
+        Message: {
+            /** @enum {string} */
+            role: "system" | "user" | "assistant";
+            content: string;
+        } & {
+            [key: string]: unknown;
         };
         ChatCompletion: {
+            /**
+             * Format: uuid
+             * @description Gateway execution id.
+             */
+            id: string;
+            /** @enum {string} */
+            object: "chat.completion";
+            /** @description Unix seconds. */
+            created: number;
+            /** @enum {string} */
+            model: "zuv-0.5";
+            choices: components["schemas"]["ChatChoice"][];
+            usage: components["schemas"]["Usage"];
+        };
+        ChatChoice: {
+            index?: number;
+            message?: components["schemas"]["AssistantMessage"];
+            /**
+             * @description `length` means the output cap or serving limit stopped generation; `cancelled` means generation stopped after cancellation.
+             * @enum {string}
+             */
+            finish_reason?: "stop" | "length" | "cancelled" | "error";
+        };
+        AssistantMessage: {
+            /** @enum {string} */
+            role?: "assistant";
+            /** @description Final answer text; may be empty when the backend emits reasoning separately. */
+            content?: string | null;
+            /** @description Unstable, unmodelled backend passthrough. It appears only if the serving backend emits it. It is not generated, validated, separately metered, or guaranteed by the gateway. Streaming chunks may carry it in `delta.reasoning_content`, but gateway-generated stream replays do not include it. Non-streaming responses/replays may preserve it when the backend returned it. */
+            reasoning_content?: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description SSE data frame. Unknown backend fields may be present. */
+        ChatCompletionChunk: {
+            /**
+             * Format: uuid
+             * @description Gateway execution id.
+             */
             id?: string;
-            /** @example chat.completion */
-            object?: string;
+            /** @enum {string} */
+            object?: "chat.completion.chunk";
             created?: number;
-            /** @example zuv-0.5 */
-            model?: string;
+            /** @enum {string} */
+            model?: "zuv-0.5";
             choices?: {
                 index?: number;
-                message?: {
+                delta?: {
                     role?: string;
                     content?: string;
+                    /** @description Unstable, unmodelled backend passthrough; not included in stored stream replay. */
+                    reasoning_content?: string;
+                } & {
+                    [key: string]: unknown;
                 };
-                /** @enum {string} */
-                finish_reason?: "stop" | "length" | "cancelled";
+                finish_reason?: string | null;
             }[];
             usage?: components["schemas"]["Usage"];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Emitted as `data: {"usage":{...}}`. The gateway sends this frame only when `stream_options.include_usage=true`; `[DONE]` follows after settlement. */
+        UsageEvent: {
+            usage: components["schemas"]["Usage"];
         };
         Usage: {
-            prompt_tokens?: number;
-            completion_tokens?: number;
-            total_tokens?: number;
-        };
-        /** @description Aggregate of immutable inference_metering for the requested window and optional key filter. */
-        UsageSummary: {
-            requests?: number;
-            input_tokens?: number;
-            output_tokens?: number;
-            measured?: number;
-            /** @description Non-completed metering outcomes (cancelled + infrastructure failure). */
-            errors?: number;
-            completed?: number;
-            cancelled?: number;
-            infrastructure_failures?: number;
+            prompt_tokens: number;
+            completion_tokens: number;
+            total_tokens: number;
         };
         RequestState: {
             /** Format: uuid */
-            id?: string;
+            id: string;
             /** @enum {string} */
-            status?: "queued" | "processing" | "completed" | "failed" | "cancelled" | "requires_review";
-            /** @description Customer-facing explanation; internal state-machine names are not exposed. */
-            status_detail?: string;
+            status: "queued" | "processing" | "completed" | "failed" | "cancelled" | "requires_review";
+            /** @description Customer-facing explanation; internal state names are not exposed. */
+            status_detail: string;
             input_tokens?: number | null;
             output_tokens?: number | null;
             finish_reason?: string | null;
@@ -1621,7 +313,24 @@ export interface components {
             /** Format: date-time */
             completed_at?: string | null;
             /** Format: date-time */
-            created_at?: string;
+            created_at: string;
+        };
+        UsageList: {
+            /** @enum {string} */
+            object: "list";
+            summary: components["schemas"]["UsageSummary"];
+            data: components["schemas"]["MeteringRecord"][];
+        };
+        UsageSummary: {
+            requests: number;
+            input_tokens: number;
+            output_tokens: number;
+            measured: number;
+            /** @description Non-completed metering outcomes (cancelled + infrastructure failure). */
+            errors: number;
+            completed: number;
+            cancelled: number;
+            infrastructure_failures: number;
         };
         MeteringRecord: {
             /** Format: uuid */
@@ -1634,18 +343,15 @@ export interface components {
                 /** @example Zuv 0.5 */
                 name?: string;
             };
-            usage?: components["schemas"]["Usage"];
+            usage?: {
+                input_tokens?: number;
+                output_tokens?: number;
+                total_tokens?: number;
+            };
             finish_reason?: string;
             /** @enum {string} */
             outcome?: "completed" | "cancelled" | "infrastructure_failure";
-            price?: {
-                /** @example USD */
-                currency?: string;
-                /** @example $1.00 */
-                input_per_million_tokens?: string;
-                /** @example $6.00 */
-                output_per_million_tokens?: string;
-            } | null;
+            price?: components["schemas"]["Pricing"] | null;
             /** @description Support/reconciliation detail; not the primary customer price or model name. */
             evidence?: {
                 digest?: string;
@@ -1656,91 +362,19 @@ export interface components {
             /** Format: date-time */
             created_at?: string;
         };
-        CreditError: {
-            error?: {
-                /** @example invalid_code */
-                code?: string;
-            };
-        };
-        CreditSummary: {
-            /** @example USD/9 */
-            asset?: string;
-            /** @description Integer USD/9 units; null when provenance cannot be verified */
-            totalAvailable?: string | null;
-            purchasedAvailable?: string | null;
-            promotionalAvailable?: string | null;
-            totalReserved?: string;
-            purchasedReserved?: string;
-            promotionalReserved?: string;
-            promotionalExpiring?: string | null;
-            /** Format: date-time */
-            promotionalExpiresAt?: string | null;
-            /** Format: date-time */
-            observedAt?: string;
-            /** @example observation_interval */
-            consistency?: string;
-            /** @enum {string} */
-            reconciliation?: "attributed" | "unknown";
-        };
-        CreditHistoryItem: {
-            id?: string;
-            /** @enum {string} */
-            kind?: "credit" | "usage" | "expiry" | "revocation";
-            label?: string;
-            amountUnits?: string;
-            /** @example USD/9 */
-            asset?: string;
-            /** @enum {string} */
-            status?: "pending" | "applied" | "failed";
-            /** Format: date-time */
-            occurredAt?: string;
-            reference?: string;
-            ledgerTransactionId?: string | null;
-            /** Format: date-time */
-            expiresAt?: string | null;
-        };
-        RedemptionResponse: {
-            redemption?: {
-                /** Format: uuid */
-                id?: string;
-                /** @enum {string} */
-                state?: "pending" | "applied" | "failed";
-                amountUnits?: string | null;
-                /** @example USD/9 */
-                asset?: string;
-                /** Format: date-time */
-                createdAt?: string;
-                /** Format: date-time */
-                appliedAt?: string | null;
-                /** Format: uuid */
-                grantId?: string | null;
-            };
-        };
-        ManualGrantRequest: {
-            /** Format: uuid */
-            organizationId: string;
-            /** Format: uuid */
-            beneficiaryUserId?: string | null;
-            /** @description Canonical positive integer USD/9 units */
-            amountUnits: string;
-            /** @enum {string} */
-            reasonCode: "PROMOTION" | "SERVICE_CREDIT" | "GOODWILL" | "CORRECTION";
-            explanation: string;
-            /** Format: uuid */
-            campaignId?: string | null;
-            /** @description Required for non-campaign grants; campaign grants inherit the approved campaign policy */
-            expiryPolicy?: Record<string, never>;
-            approvalReference?: string | null;
-        };
-        Error: {
-            error?: {
-                code?: string;
-                message?: string;
+        Error: components["schemas"]["CodedError"];
+        CodedError: {
+            error: {
+                code: string;
+                message: string;
+                details?: {
+                    [key: string]: unknown;
+                };
             };
         };
     };
     responses: {
-        /** @description Bad request */
+        /** @description Invalid request. Coded examples: `invalid_json`, `invalid_id`, `invalid_date`, `invalid_key_filter`, `context_window_exceeded`, `idempotency_key_required`, `invalid_max_completion_tokens`, `invalid_stream_options`, and other coded validation failures. */
         BadRequest: {
             headers: {
                 [name: string]: unknown;
@@ -1749,9 +383,60 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Unauthorized */
+        /** @description Missing, malformed, expired or revoked API key. */
         Unauthorized: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Scope, entitlement, capability or project access denied (`scope_denied`, `model_not_authorized`, `capability_denied`, `organization_unavailable`, `project_unavailable`, `personal_owner_access_removed`, `access_denied`). */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Prepaid balance cannot cover the maximum reservation (`insufficient_funds`). */
+        PaymentRequired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Request body exceeds 256 KiB (`payload_too_large`). */
+        PayloadTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `rate_limit_exceeded` (honour `Retry-After`) or `concurrency_limit` (no Retry-After; retry the same key with backoff). A concurrency-limit response leaves the durable reservation available for retry. */
+        RateLimited: {
+            headers: {
+                /** @description Seconds until the per-key minute window resets; present for rate_limit_exceeded only. */
+                "Retry-After"?: number;
+                /** @description Present for post-reservation concurrency_limit responses. */
+                "X-Request-Id"?: string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Model/serving/tokenizer unavailable, revision mismatch, unknown post-dispatch outcome, or an unmapped internal failure. Retry classification is in the error catalogue. For `inference_outcome_unknown`, retry the SAME key to recover `X-Request-Id`, then poll request status; do not create a new key. Post-admission failures include X-Request-Id whenever an execution was established. */
+        ServiceUnavailable: {
+            headers: {
+                /** @description Present when the error is associated with an existing execution. */
+                "X-Request-Id"?: string;
                 [name: string]: unknown;
             };
             content: {
@@ -1765,4 +450,182 @@ export interface components {
     pathItems: never;
 }
 export type $defs = Record<string, never>;
-export type operations = Record<string, never>;
+export interface operations {
+    listModels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Discoverable models (possibly empty) */
+            200: {
+                headers: {
+                    /** @description private, no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    createChatCompletion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Non-empty, at most 200 printable, non-whitespace characters. Unique per logical request within the project. Reuse the same key and identical payload for every retry; use a new key only for a new logical request or after a terminal released/rejected outcome. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatCompletionRequest"];
+            };
+        };
+        responses: {
+            /** @description Chat completion, or an SSE stream when `stream=true`. Replays of a settled request return the stored JSON completion even if the original request was streaming. */
+            200: {
+                headers: {
+                    /** @description Gateway execution id; use for recovery and support. */
+                    "X-Request-Id"?: string;
+                    /** @description Both non-streaming and SSE responses use `private, no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatCompletion"];
+                    "text/event-stream": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            402: components["responses"]["PaymentRequired"];
+            403: components["responses"]["Forbidden"];
+            /** @description `execution_in_progress` (retry the same key or poll X-Request-Id), `execution_already_processing`, or `terminal_outcome` (use a new key). In-progress/processing responses include X-Request-Id. */
+            409: {
+                headers: {
+                    /** @description Present for execution_in_progress and execution_already_processing. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Gateway execution id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Request state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestState"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Request not found in this organisation/project. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listUsage: {
+        parameters: {
+            query?: {
+                /** @description Inclusive UTC start date. */
+                from?: string;
+                /** @description Inclusive UTC end date. Must be on/after `from`. */
+                to?: string;
+                /** @description Credential id filter; must belong to the authenticated project. */
+                key?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Usage records and authoritative aggregate */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Service status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ninetwos-platform */
+                        service: string;
+                        /** @example ok */
+                        status: string;
+                    };
+                };
+            };
+            /** @description Missing or invalid API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+}

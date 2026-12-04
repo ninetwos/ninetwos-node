@@ -1,0 +1,142 @@
+{
+  "schema_version": "de-00a.v1",
+  "note": "Current implementation values captured for tests and SDK planning. These are NOT protocol constants; use capabilities.limits from GET /v1/models.",
+  "public_model": {
+    "id": "zuv-0.5",
+    "name": "Zuv 0.5",
+    "owner": "NINETWO’s"
+  },
+  "discovery": {
+    "status": "implemented",
+    "version": "1",
+    "endpoint": "/v1/models",
+    "scope": "models:read",
+    "exposed_fields": [
+      "id",
+      "object",
+      "owned_by",
+      "pricing (conditional)",
+      "capabilities.version",
+      "capabilities.limits.context_window.{profile,serving,effective}",
+      "capabilities.limits.max_output_tokens.{profile,serving,effective,recommended}",
+      "capabilities.features.{streaming,cancellation,execution_lookup,tool_calls,reasoning_effort}"
+    ],
+    "not_exposed_fields": [
+      "reasoning budget tokens (serving runtime setting, not client-controllable)"
+    ],
+    "defect": "DE-00A-03 resolved"
+  },
+  "discovery_examples": {
+    "commercial": {
+      "version": "1",
+      "limits": {
+        "context_window": {
+          "profile": 32768,
+          "serving": 98304,
+          "effective": 32768
+        },
+        "max_output_tokens": {
+          "profile": 4096,
+          "serving": 8192,
+          "effective": 4096,
+          "recommended": 4096
+        }
+      },
+      "features": {
+        "streaming": true,
+        "cancellation": true,
+        "execution_lookup": true,
+        "tool_calls": false,
+        "reasoning_effort": null
+      }
+    },
+    "enterprise": {
+      "version": "1",
+      "limits": {
+        "context_window": {
+          "profile": 131072,
+          "serving": 98304,
+          "effective": 98304
+        },
+        "max_output_tokens": {
+          "profile": 16384,
+          "serving": 8192,
+          "effective": 8192,
+          "recommended": 8192
+        }
+      },
+      "features": {
+        "streaming": true,
+        "cancellation": true,
+        "execution_lookup": true,
+        "tool_calls": false,
+        "reasoning_effort": null
+      }
+    }
+  },
+  "limit_sources": {
+    "request_validation": "server-side capability profile assigned to the organisation (commercial fallback)",
+    "serving_health": "active model release / serving endpoint metadata",
+    "reasoning_budget": "serving runtime environment; not client-controllable"
+  },
+  "capability_profiles": {
+    "commercial": {
+      "streaming": true,
+      "tool_calls": false,
+      "max_context_tokens": 32768,
+      "max_output_tokens": 4096,
+      "models": [
+        "zuv-0.5"
+      ]
+    },
+    "enterprise": {
+      "streaming": true,
+      "tool_calls": false,
+      "max_context_tokens": 131072,
+      "max_output_tokens": 16384,
+      "models": [
+        "zuv-0.5"
+      ],
+      "note": "requires_operator_provisioning"
+    },
+    "government": {
+      "streaming": true,
+      "tool_calls": false,
+      "max_context_tokens": 131072,
+      "max_output_tokens": 16384,
+      "models": [
+        "zuv-0.5"
+      ],
+      "note": "requires_operator_provisioning_and_contract"
+    }
+  },
+  "fallback_profile": {
+    "max_context_tokens": 32768,
+    "max_output_tokens": 4096
+  },
+  "draft_release": {
+    "release_version": "0.5.0",
+    "lifecycle_state": "draft",
+    "context_window": 98304,
+    "max_output_tokens": 4096,
+    "supports_streaming": true,
+    "supports_cancellation": true,
+    "supports_execution_lookup": true,
+    "supports_tool_calls": false
+  },
+  "serving_runtime_defaults": {
+    "max_output_tokens": 8192,
+    "reasoning_budget_tokens": 512,
+    "reasoning_budget_message": "Conclude your reasoning and provide the final answer now.",
+    "infrastructure_defaults": {
+      "max_output_tokens": 8192,
+      "reasoning_budget_tokens": 512
+    }
+  },
+  "public_tariff": {
+    "asset": "USD/9",
+    "input_units_per_token": "1250",
+    "output_units_per_token": "2850",
+    "note": "Candidate tariff; activation is a separate owner-authorised gate. Pricing appears on /v1/models only when an active tariff exists."
+  }
+}

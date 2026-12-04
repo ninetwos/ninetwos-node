@@ -1,5 +1,63 @@
 import { createHash } from 'node:crypto';
-import type { ChatCompletionRequest, ChatMessage } from '../types/api.js';
+import { InvalidRequestError } from '../errors.js';
+import type {
+  ChatCompletionRequest,
+  ChatMessage,
+  StreamOptions,
+} from '../types/api.js';
+
+/** Contract: 1–200 printable, non-whitespace characters; no controls. */
+export function isValidIdempotencyKey(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= 200 &&
+    !/[\p{Cc}\s]/u.test(value)
+  );
+}
+
+/** Validate an idempotency key before any network call. */
+export function assertIdempotencyKey(value: unknown): string {
+  if (!isValidIdempotencyKey(value)) {
+    throw new InvalidRequestError(
+      'Idempotency-Key must be 1–200 printable, non-whitespace characters.',
+      { code: 'idempotency_key_required', status: 400 },
+    );
+  }
+  return value;
+}
+
+/**
+ * Strict `stream_options` validation matching the qualified contract.
+ * Unknown properties and non-boolean `include_usage` are rejected.
+ */
+export function normalizeStreamOptions(value: unknown): StreamOptions | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new InvalidRequestError('stream_options must be an object.', {
+      code: 'invalid_stream_options',
+      status: 400,
+    });
+  }
+  const candidate = value as Record<string, unknown>;
+  for (const key of Object.keys(candidate)) {
+    if (key !== 'include_usage') {
+      throw new InvalidRequestError('stream_options contains unsupported properties.', {
+        code: 'invalid_stream_options',
+        status: 400,
+      });
+    }
+  }
+  if ('include_usage' in candidate && typeof candidate.include_usage !== 'boolean') {
+    throw new InvalidRequestError('stream_options.include_usage must be a boolean.', {
+      code: 'invalid_stream_options',
+      status: 400,
+    });
+  }
+  return 'include_usage' in candidate
+    ? { include_usage: candidate.include_usage as boolean }
+    : {};
+}
 
 /**
  * Deterministic JSON canonicalisation used for idempotency identity.
@@ -91,7 +149,7 @@ export function canonicalChatRequest(input: ChatCompletionRequest): CanonicalCha
   }
 
   const stream = input.stream === true;
-  const includeUsage = input.stream_options?.include_usage;
+  const streamOptions = normalizeStreamOptions(input.stream_options);
   const request: ChatCompletionRequest = {
     model: input.model,
     messages: normalizeMessages(input.messages),
@@ -103,11 +161,9 @@ export function canonicalChatRequest(input: ChatCompletionRequest): CanonicalCha
     ...(input.reasoning_effort !== undefined
       ? { reasoning_effort: input.reasoning_effort }
       : {}),
-    ...(stream
-      ? { stream_options: { include_usage: includeUsage ?? true } }
-      : includeUsage !== undefined
-        ? { stream_options: { include_usage: includeUsage } }
-        : {}),
+    // Preserve the caller's stream_options exactly; the server hashes it as
+    // supplied. In particular, do not inject include_usage=true.
+    ...(streamOptions !== undefined ? { stream_options: streamOptions } : {}),
   };
 
   const canonicalPayload = canonicalize(request);

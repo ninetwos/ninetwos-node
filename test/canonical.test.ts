@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canonicalize, canonicalChatRequest, payloadDigest } from '../src/index.js';
+import {
+  assertIdempotencyKey,
+  canonicalize,
+  canonicalChatRequest,
+  isValidIdempotencyKey,
+  payloadDigest,
+} from '../src/index.js';
 
 test('canonicalize sorts object keys and omits undefined', () => {
   const a = canonicalize({ b: 1, a: { d: undefined, c: 2 }, list: [3, { z: 1, y: 2 }] });
@@ -32,7 +38,7 @@ test('canonicalChatRequest normalises max_tokens without adding model defaults',
   assert.match(first.payloadDigest, /^[a-f0-9]{64}$/);
 });
 
-test('canonicalChatRequest distinguishes payloads and enables streaming usage by default', () => {
+test('canonicalChatRequest distinguishes payloads and preserves stream_options as supplied', () => {
   const base = canonicalChatRequest({
     model: 'caller-selected-model',
     messages: [{ role: 'user', content: 'A' }],
@@ -51,7 +57,65 @@ test('canonicalChatRequest distinguishes payloads and enables streaming usage by
     max_completion_tokens: 10,
     stream: true,
   });
-  assert.deepEqual(JSON.parse(stream.canonicalPayload).stream_options, { include_usage: true });
+  assert.equal(JSON.parse(stream.canonicalPayload).stream_options, undefined);
+
+  const withUsage = canonicalChatRequest({
+    model: 'caller-selected-model',
+    messages: [{ role: 'user', content: 'A' }],
+    max_completion_tokens: 10,
+    stream: true,
+    stream_options: { include_usage: true },
+  });
+  assert.deepEqual(JSON.parse(withUsage.canonicalPayload).stream_options, { include_usage: true });
+
+  const withoutUsage = canonicalChatRequest({
+    model: 'caller-selected-model',
+    messages: [{ role: 'user', content: 'A' }],
+    max_completion_tokens: 10,
+    stream: true,
+    stream_options: { include_usage: false },
+  });
+  assert.deepEqual(JSON.parse(withoutUsage.canonicalPayload).stream_options, {
+    include_usage: false,
+  });
+});
+
+test('strict stream_options validation rejects unknown or non-boolean fields', () => {
+  const base = {
+    model: 'caller-selected-model',
+    messages: [{ role: 'user' as const, content: 'A' }],
+    max_completion_tokens: 10,
+  };
+  for (const streamOptions of [
+    { include_usage: 'yes' },
+    { include_usage: true, extra: true },
+    [],
+    null,
+    'yes',
+  ]) {
+    assert.throws(
+      () => canonicalChatRequest({ ...base, stream_options: streamOptions } as never),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, 'invalid_stream_options');
+        return true;
+      },
+    );
+  }
+});
+
+test('idempotency keys are strict printable non-whitespace values', () => {
+  assert.equal(isValidIdempotencyKey('order-123'), true);
+  assert.equal(assertIdempotencyKey('order-123'), 'order-123');
+  for (const key of ['', ' ', 'has space', 'has\ttab', 'line\nbreak', '\u0000', 'x'.repeat(201)]) {
+    assert.equal(isValidIdempotencyKey(key), false);
+    assert.throws(
+      () => assertIdempotencyKey(key),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, 'idempotency_key_required');
+        return true;
+      },
+    );
+  }
 });
 
 test('canonicalChatRequest preserves the caller-selected model and injects no fallback', () => {

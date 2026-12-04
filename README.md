@@ -18,6 +18,8 @@ Official **Node.js 22+** TypeScript/JavaScript SDK for the NINETWO's Zuv inferen
 - **Server-authoritative money and usage.** The SDK never computes charges,
   token usage or settlement outcomes. It returns the server's `usage` and
   request state unchanged.
+- **Dynamic capabilities.** Context/output limits and feature flags come from
+  the versioned `GET /v1/models` projection; no protocol limit is hardcoded.
 - **Node-only API keys.** The client refuses browser-like runtimes and non-HTTPS
   non-loopback origins. Keys are never included in errors, operation state or
   logs.
@@ -67,7 +69,9 @@ authoritative for the models it accepts.
 
 | Method | Description |
 | --- | --- |
-| `client.models.list()` | Models that completed public discovery for the key. |
+| `client.models.list()` | Models that completed public discovery for the key, including dynamic capabilities. |
+| `client.models.retrieve(id)` | Find a discoverable model and its capabilities. |
+| `client.models.capabilities(id)` | Versioned capability projection (limits + feature flags). |
 | `client.chat.completions.create(request, options?)` | Non-streaming chat completion (or streaming when `stream: true`). |
 | `client.chat.completions.stream(request, options?)` | Streaming chat completion. |
 | `client.chat.completions.operation(request, options?)` | Create/reuse one logical operation identity. |
@@ -75,6 +79,25 @@ authoritative for the models it accepts.
 | `client.requests.retrieve(id)` | Server-authoritative request lifecycle state. |
 | `client.usage.list({ from, to, key })` | Metered usage and authoritative summary. |
 | `client.operations.get/list/restore` | Inspect or restore recovery state. |
+
+### Dynamic model capabilities
+
+`GET /v1/models` is the availability authority and returns a versioned
+capability projection. Limits are dynamic; the SDK does not hardcode context or
+output limits.
+
+```ts
+const model = await client.models.retrieve('zuv-0.5');
+model.capabilities.limits.context_window.effective; // safe client context window
+model.capabilities.limits.max_output_tokens.recommended; // safe output cap
+model.capabilities.features.streaming; // boolean | null
+```
+
+`effective` and `recommended` are the minimum of profile and serving values
+when both are known. Feature values may be `null` when no authoritative source
+exists. Helper functions `effectiveContextWindow(model)`,
+`recommendedMaxOutputTokens(model)` and `modelFeature(model, flag)` are also
+exported.
 
 ### Streaming
 
@@ -84,6 +107,7 @@ const stream = await client.chat.completions.stream(
     model: 'zuv-0.5',
     messages: [{ role: 'user', content: 'Write a haiku' }],
     max_completion_tokens: 100,
+    stream_options: { include_usage: true },
   },
   { idempotencyKey: 'haiku-1' },
 );
@@ -96,10 +120,13 @@ for await (const event of stream) {
 const completion = await stream.finalCompletion();
 ```
 
-`stream_options.include_usage` defaults to `true`. `finalCompletion()` throws
-`MissingUsageError` rather than inventing usage if the server did not provide
-it. Streams are replayable within the process; a second consumer sees the same
-events. The SDK never blindly restarts an interrupted stream.
+`stream_options` is validated strictly (only a boolean `include_usage` is
+allowed) and preserved exactly as supplied. Set
+`stream_options: { include_usage: true }` to receive the authoritative usage
+frame. `finalCompletion()` throws `MissingUsageError` rather than inventing
+usage if the server did not provide it. Streams are replayable within the
+process; a second consumer sees the same events. The SDK never blindly
+restarts an interrupted stream.
 
 ### AbortSignal
 
@@ -123,6 +150,10 @@ server may still execute and settle the operation. Use the operation's
 One logical operation = one immutable idempotency key + one canonical payload.
 The SDK canonicalises the request (sorted keys, `undefined` omitted, stable
 array order) and sends that exact JSON on every retry/replay.
+
+Idempotency keys must be 1–200 printable, non-whitespace characters. The SDK
+rejects blank, whitespace and control-character keys locally with
+`idempotency_key_required` before any network call.
 
 - Same key + same payload: replays the stored result; no second dispatch.
 - Same key + different payload: `IdempotencyConflictError` **before** network.
@@ -168,8 +199,12 @@ Streaming calls do not have a total duration cap; they are bounded by
 
 ## Errors
 
-All errors extend `NinetwosError` with `code`, `status`, `requestId`, `body`,
-`retryable`, `ambiguous` and optional `operation` recovery state.
+All public errors use the single coded envelope
+`{ "error": { "code", "message", "details?" } }`. All errors extend
+`NinetwosError` with `code`, `status`, `requestId`, `body`, `details`,
+`retryable`, `ambiguous`, `retryClass` and optional `operation` recovery state.
+`retryClass` is one of `no`, `same_key`, `same_key_after_delay`, `new_key`,
+`poll_request` or `operator` from the qualified error catalogue.
 
 Notable classes: `AuthenticationError`, `PermissionError`, `InvalidRequestError`,
 `InsufficientFundsError`, `RateLimitError`, `IdempotencyConflictError`,

@@ -8,8 +8,15 @@ import {
   InvalidRequestError,
   LocalAbortError,
   NinetwosClient,
+  NotFoundError,
   OutcomeUnknownError,
   RateLimitError,
+  RequestInProgressError,
+  ServiceUnavailableError,
+  TerminalOutcomeError,
+  effectiveContextWindow,
+  modelFeature,
+  recommendedMaxOutputTokens,
 } from '../src/index.js';
 import { TestServer } from './helpers/server.js';
 
@@ -36,13 +43,32 @@ const baseRequest = {
   max_completion_tokens: 16,
 };
 
-test('model discovery returns typed models and sends bearer auth', async () => {
-  const result = await client().models.list();
+test('model discovery returns typed models, dynamic capabilities and sends bearer auth', async () => {
+  const sdk = client();
+  const result = await sdk.models.list();
   assert.equal(result.object, 'list');
   assert.equal(result.data[0]?.id, 'zuv-0.5');
   assert.equal(result.data[0]?.pricing?.currency, 'USD');
+  assert.equal(result.data[0]?.capabilities.version, '1');
+  assert.equal(result.data[0]?.capabilities.limits.context_window.effective, 32768);
+  assert.equal(result.data[0]?.capabilities.limits.max_output_tokens.recommended, 4096);
+  assert.equal(result.data[0]?.capabilities.features.streaming, true);
+  assert.equal(result.data[0]?.capabilities.features.reasoning_effort, null);
   const request = server.requests.find((entry) => entry.path === '/v1/models');
   assert.equal(request?.authorization, `Bearer ${apiKey}`);
+
+  const capabilities = await sdk.models.capabilities('zuv-0.5');
+  assert.equal(capabilities.limits.max_output_tokens.serving, 8192);
+  await assert.rejects(sdk.models.capabilities('not-discoverable'), NotFoundError);
+});
+
+test('capability helpers consume discovery values without hardcoded limits', async () => {
+  const model = await client().models.retrieve('zuv-0.5');
+  assert.equal(effectiveContextWindow(model), 32768);
+  assert.equal(recommendedMaxOutputTokens(model), 4096);
+  assert.equal(modelFeature(model, 'streaming'), true);
+  assert.equal(modelFeature(model, 'execution_lookup'), true);
+  assert.equal(modelFeature(model, 'reasoning_effort'), null);
 });
 
 test('chat completion is typed, server-authoritative and uses an idempotency key', async () => {
@@ -73,6 +99,181 @@ test('caller-selected model is sent unchanged and never replaced', async () => {
   assert.equal(body.model, 'caller-selected-model');
   assert.equal(body.model.includes('zuv-0.5'), false);
   assert.equal(result.model, 'caller-selected-model');
+});
+
+test('invalid idempotency keys are rejected before any network call', async () => {
+  const sdk = client();
+  const before = server.requests.length;
+  await assert.rejects(
+    async () => sdk.chat.completions.create(baseRequest, { idempotencyKey: 'bad key' }),
+    (error: unknown) => {
+      assert.equal((error as { code?: string }).code, 'idempotency_key_required');
+      return true;
+    },
+  );
+  assert.equal(server.requests.length, before);
+});
+
+test('coded error envelope exposes details and retry classification', async () => {
+  const key = 'coded-error';
+  server.setBehavior(key, {
+    kind: 'http-error',
+    status: 400,
+    body: {
+      error: {
+        code: 'invalid_stream_options',
+        message: 'stream_options contains unsupported properties.',
+        details: { field: 'stream_options' },
+      },
+    },
+  });
+  await assert.rejects(
+    client().chat.completions.create(baseRequest, { idempotencyKey: key }),
+    (error: unknown) => {
+      assert.ok(error instanceof InvalidRequestError);
+      assert.equal(error.code, 'invalid_stream_options');
+      assert.deepEqual(error.details, { field: 'stream_options' });
+      assert.equal(error.retryClass, 'no');
+      return true;
+    },
+  );
+});
+
+test('409 idempotency_conflict is distinct and never retried or recovered', async () => {
+  const key = 'conflict-409';
+  server.setBehavior(key, {
+    kind: 'http-error',
+    status: 409,
+    body: {
+      error: {
+        code: 'idempotency_conflict',
+        message: 'This Idempotency-Key was already used with a different request payload.',
+      },
+    },
+    headers: { 'X-Request-Id': '44444444-4444-4444-8444-444444444444' },
+  });
+  const sdk = client({ recovery: { mode: 'automatic', timeoutMs: 100, pollIntervalMs: 5 } });
+  await assert.rejects(
+    sdk.chat.completions.create(baseRequest, { idempotencyKey: key }),
+    (error: unknown) => {
+      assert.ok(error instanceof IdempotencyConflictError);
+      assert.equal(error.code, 'idempotency_conflict');
+      assert.equal(error.retryClass, 'no');
+      return true;
+    },
+  );
+  assert.equal(server.requests.filter((entry) => entry.path === '/v1/chat/completions').length, 1);
+});
+
+test('409 execution_already_processing is an in-progress recovery state', async () => {
+  const key = 'already-processing';
+  const requestId = '55555555-5555-4555-8555-555555555555';
+  server.setBehavior(key, {
+    kind: 'http-error',
+    status: 409,
+    body: {
+      error: {
+        code: 'execution_already_processing',
+        message: 'Execution is already being processed by another worker.',
+      },
+    },
+    headers: { 'X-Request-Id': requestId },
+  });
+  await assert.rejects(
+    client().chat.completions.create(baseRequest, { idempotencyKey: key }),
+    (error: unknown) => {
+      assert.ok(error instanceof RequestInProgressError);
+      assert.equal(error.requestId, requestId);
+      return true;
+    },
+  );
+});
+
+test('terminal_outcome is typed and never retried', async () => {
+  const key = 'terminal-outcome';
+  server.setBehavior(key, {
+    kind: 'http-error',
+    status: 409,
+    body: {
+      error: { code: 'terminal_outcome', message: 'This execution has reached a terminal outcome.' },
+    },
+  });
+  const sdk = client({ recovery: { mode: 'automatic', timeoutMs: 100, pollIntervalMs: 5 } });
+  await assert.rejects(
+    sdk.chat.completions.create(baseRequest, { idempotencyKey: key }),
+    (error: unknown) => {
+      assert.ok(error instanceof TerminalOutcomeError);
+      assert.equal(error.retryClass, 'new_key');
+      return true;
+    },
+  );
+  assert.equal(server.requests.filter((entry) => entry.path === '/v1/chat/completions').length, 1);
+});
+
+test('post-admission errors expose X-Request-Id on the error and operation', async () => {
+  const key = 'post-admission-error';
+  server.setBehavior(key, {
+    kind: 'post-admission-error',
+    status: 503,
+    body: {
+      error: {
+        code: 'inference_unavailable',
+        message: 'Inference backend is temporarily unavailable.',
+      },
+    },
+    finalState: 'failed',
+  });
+  const sdk = client({ recovery: { mode: 'automatic', timeoutMs: 100, pollIntervalMs: 5 } });
+  const error = await sdk.chat.completions
+    .create(baseRequest, { idempotencyKey: key })
+    .then(() => null, (reason: unknown) => reason);
+  assert.ok(error instanceof ServiceUnavailableError);
+  const requestId = server.operation(key)?.requestId;
+  assert.ok(requestId);
+  assert.equal(error.requestId, requestId);
+  assert.equal(sdk.operations.get(key)?.requestId, requestId);
+  assert.equal(server.dispatchCount(key), 1);
+});
+
+test('post-admission 503 recovers through X-Request-Id and same-key replay', async () => {
+  const key = 'post-admission-recovery';
+  server.setBehavior(key, {
+    kind: 'post-admission-error',
+    status: 503,
+    body: {
+      error: {
+        code: 'service_unavailable',
+        message: 'The request could not be completed.',
+      },
+    },
+    finalState: 'completed',
+  });
+  const sdk = client({
+    recovery: { mode: 'automatic', timeoutMs: 1_000, pollIntervalMs: 10 },
+  });
+  const result = await sdk.chat.completions.create(baseRequest, { idempotencyKey: key });
+  assert.equal(result.id, server.operation(key)?.requestId);
+  assert.equal(server.dispatchCount(key), 1);
+});
+
+test('429 concurrency_limit exposes X-Request-Id and is retryable', async () => {
+  const key = 'concurrency-limit';
+  const requestId = '66666666-6666-4666-8666-666666666666';
+  server.setBehavior(key, {
+    kind: 'http-error',
+    status: 429,
+    body: { error: { code: 'concurrency_limit', message: 'Too many concurrent requests.' } },
+    headers: { 'X-Request-Id': requestId },
+  });
+  await assert.rejects(
+    client().chat.completions.create(baseRequest, { idempotencyKey: key }),
+    (error: unknown) => {
+      assert.ok(error instanceof RateLimitError);
+      assert.equal(error.requestId, requestId);
+      assert.equal(error.retryClass, 'same_key_after_delay');
+      return true;
+    },
+  );
 });
 
 test('same operation replays the stored response without a second dispatch', async () => {

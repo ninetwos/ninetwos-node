@@ -40,6 +40,21 @@ Rules:
 6. **Local abort is not server cancellation.** `LocalAbortError` exposes
    `serverMayHaveExecuted`. Consumers must not report "cancelled, no charge"
    unless the server's request state says so.
+7. **Coded errors drive retry.** Every public error uses
+   `{error:{code,message,details?}}`. The SDK exposes `retryClass` from the
+   qualified catalogue: `no`, `same_key`, `same_key_after_delay`, `new_key`,
+   `poll_request`, `operator`. `idempotency_conflict` is never retried;
+   `execution_in_progress`/`execution_already_processing` are recoverable
+   same-key states; `terminal_outcome` requires a new logical key;
+   `inference_outcome_unknown` is recovered with the same key.
+8. **Capabilities are dynamic.** `GET /v1/models` supplies versioned
+   `capabilities.limits` (profile/serving/effective/recommended) and feature
+   flags. Consumers must use those values rather than hardcoding context,
+   output or reasoning limits.
+9. **Validation is strict.** Idempotency keys are 1–200 printable,
+   non-whitespace characters. `stream_options` accepts only a boolean
+   `include_usage`. The SDK validates both before network and preserves
+   `stream_options` exactly as supplied.
 
 ## Consumer guidance
 
@@ -85,6 +100,9 @@ A custom transport (for a proxy, test harness or future runtime) must:
 - implement `Transport` (`request` and `stream`);
 - preserve the supplied `Idempotency-Key` and body bytes on every retry;
 - throw the typed errors from `src/errors.ts` with correct
-  `beforeDispatch`/`ambiguous` classification;
+  `beforeDispatch`/`ambiguous` classification and `X-Request-Id` propagation;
+- parse the single coded error envelope and preserve `code`, `message`,
+  `details` and `retryClass`;
 - never retry a POST that may have dispatched with a new identity;
+- never retry `idempotency_conflict` or `terminal_outcome`;
 - expose `X-Request-Id` as `requestId` whenever present.
