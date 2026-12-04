@@ -273,8 +273,10 @@ test('local stream abort is distinct from server execution and settlement', asyn
     assert.equal(error.serverMayHaveExecuted, true);
     assert.equal(server.dispatchCount(key), 1);
 
-    // Let the gated server finish; recovery must still observe one dispatch.
+    // Let the gated server finish and independently model the server reaching
+    // its terminal state; recovery must still observe one dispatch.
     release();
+    server.complete(key, 'completed');
     await waitForOperationStatus(key, 'completed');
     assert.equal(server.operation(key)?.status, 'completed');
     const recovered = await stream.operation.recover({ timeoutMs: 1_000, pollIntervalMs: 10 });

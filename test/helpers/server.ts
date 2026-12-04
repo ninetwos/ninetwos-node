@@ -767,59 +767,86 @@ export class TestServer {
     const write = async (payload: unknown): Promise<void> => {
       if (res.destroyed || res.writableEnded) return;
       await new Promise<void>((resolve) => {
-        res.write(`data: ${JSON.stringify(payload)}\n\n`, () => resolve());
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          res.off('close', done);
+          res.off('error', done);
+          resolve();
+        };
+        // A write to an aborted response may never invoke its callback.
+        // Resolve on close/error as well so the mock server cannot hang.
+        res.once('close', done);
+        res.once('error', done);
+        try {
+          res.write(`data: ${JSON.stringify(payload)}\n\n`, () => done());
+        } catch {
+          done();
+        }
       });
     };
-    const delay = behavior.delayMs ?? 0;
-    let index = 0;
-    for (const content of behavior.chunks) {
-      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    try {
+      const delay = behavior.delayMs ?? 0;
+      let index = 0;
+      for (const content of behavior.chunks) {
+        if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+        await write({
+          id: op.requestId,
+          object: 'chat.completion.chunk',
+          created: 1_700_000_000,
+          model,
+          choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }],
+        });
+        index += 1;
+        if (behavior.kind === 'stream-interrupt' && index >= behavior.chunks.length) break;
+        if (behavior.kind === 'stream' && behavior.gateAfterChunks === index) {
+          if (!this.releasedStreams.delete(op.key)) {
+            let release!: () => void;
+            const promise = new Promise<void>((resolve) => {
+              release = resolve;
+            });
+            this.streamGates.set(op.key, { promise, release });
+            try {
+              await promise;
+            } finally {
+              this.streamGates.delete(op.key);
+            }
+          }
+        }
+      }
+      if (behavior.kind === 'stream-interrupt') {
+        res.socket?.destroy();
+        this.scheduleCompletion(
+          op,
+          behavior.completeAfterMs ?? 50,
+          behavior.finalState ?? 'completed',
+        );
+        return;
+      }
+      const finishReason = behavior.finishReason ?? 'stop';
       await write({
         id: op.requestId,
         object: 'chat.completion.chunk',
         created: 1_700_000_000,
         model,
-        choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }],
+        choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
       });
-      index += 1;
-      if (behavior.kind === 'stream-interrupt' && index >= behavior.chunks.length) break;
-      if (behavior.kind === 'stream' && behavior.gateAfterChunks === index) {
-        if (!this.releasedStreams.delete(op.key)) {
-          let release!: () => void;
-          const promise = new Promise<void>((resolve) => {
-            release = resolve;
-          });
-          this.streamGates.set(op.key, { promise, release });
-          try {
-            await promise;
-          } finally {
-            this.streamGates.delete(op.key);
-          }
+      if (includeUsage) await write({ usage: op.usage });
+      this.finish(op, 'completed');
+      if (!res.destroyed && !res.writableEnded) {
+        try {
+          res.write('data: [DONE]\n\n');
+          res.end();
+        } catch {
+          // The client disappeared after settlement; the outcome is final.
         }
       }
-    }
-    if (behavior.kind === 'stream-interrupt') {
-      res.socket?.destroy();
-      this.scheduleCompletion(
-        op,
-        behavior.completeAfterMs ?? 50,
-        behavior.finalState ?? 'completed',
-      );
-      return;
-    }
-    const finishReason = behavior.finishReason ?? 'stop';
-    await write({
-      id: op.requestId,
-      object: 'chat.completion.chunk',
-      created: 1_700_000_000,
-      model,
-      choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
-    });
-    if (includeUsage) await write({ usage: op.usage });
-    this.finish(op, 'completed');
-    if (!res.destroyed && !res.writableEnded) {
-      res.write('data: [DONE]\n\n');
-      res.end();
+    } finally {
+      // A closed response must not leave a mock operation stuck in processing.
+      if (behavior.kind === 'stream' && op.status === 'processing') {
+        this.finish(op, 'completed');
+      }
     }
   }
 }
