@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'de-01b/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify generated types are reproducible
+        run: |
+          npm run generate:types
+          git diff --exit-code -- src/generated/platform-api.ts
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test (local HTTP server)
+        run: npm test
+
+      - name: Build ESM
+        run: npm run build
+
+      - name: Test built artifact
+        run: npm run test:built
+
+      - name: Verify dependencies and licenses
+        run: npm run verify:deps
+
+      - name: Pack and install test
+        run: npm run pack:test
+
+      # Deliberately no publish step. npm publication is a separate,
+      # credentialed release process gated on DE-00A acceptance.
