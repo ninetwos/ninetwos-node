@@ -1,0 +1,170 @@
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  LocalAbortError,
+  NinetwosClient,
+  ReconciliationRequiredError,
+  StreamInterruptedError,
+} from '../src/index.js';
+import { TestServer } from './helpers/server.js';
+
+const server = new TestServer();
+const apiKey = 'ntw_test_streaming_key';
+
+before(async () => server.start());
+after(async () => server.stop());
+beforeEach(() => server.reset());
+
+function client(options: ConstructorParameters<typeof NinetwosClient>[0] = {}) {
+  return new NinetwosClient({
+    apiKey,
+    baseUrl: server.origin,
+    retry: { maxRetries: 0, baseDelayMs: 1, jitter: false },
+    recovery: { mode: 'automatic', timeoutMs: 2_000, pollIntervalMs: 10 },
+    ...options,
+  });
+}
+
+const request = {
+  model: 'zuv-0.5',
+  messages: [{ role: 'user' as const, content: 'Stream this' }],
+  max_completion_tokens: 20,
+};
+
+test('streaming yields chunks, authoritative usage and terminal completion', async () => {
+  const key = 'stream-ok';
+  server.setBehavior(key, {
+    kind: 'stream',
+    chunks: ['Hello', ' world'],
+    usage: { prompt_tokens: 11, completion_tokens: 2, total_tokens: 13 },
+    finishReason: 'length',
+  });
+  const sdk = client();
+  const stream = await sdk.chat.completions.stream(request, { idempotencyKey: key });
+  assert.ok(stream.requestId);
+  assert.equal(stream.operation.idempotencyKey, key);
+
+  const types: string[] = [];
+  for await (const event of stream) {
+    types.push(event.type);
+    if (event.type === 'chunk') assert.equal(event.chunk.object, 'chat.completion.chunk');
+    if (event.type === 'usage') {
+      assert.deepEqual(event.usage, { prompt_tokens: 11, completion_tokens: 2, total_tokens: 13 });
+    }
+  }
+  assert.deepEqual(types, ['chunk', 'chunk', 'chunk', 'usage', 'done']);
+
+  const completion = await stream.finalCompletion();
+  assert.equal(completion.id, stream.requestId);
+  assert.equal(completion.choices[0]?.message.content, 'Hello world');
+  assert.equal(completion.choices[0]?.finish_reason, 'length');
+  assert.deepEqual(completion.usage, { prompt_tokens: 11, completion_tokens: 2, total_tokens: 13 });
+  assert.equal(server.dispatchCount(key), 1);
+
+  const sent = server.requests.find((entry) => entry.path === '/v1/chat/completions');
+  const body = JSON.parse(sent?.body ?? '{}');
+  assert.equal(body.stream, true);
+  assert.deepEqual(body.stream_options, { include_usage: true });
+
+  const replay = await stream.operation.replay();
+  assert.equal(replay.id, completion.id);
+  assert.deepEqual(replay.usage, completion.usage);
+  assert.equal(server.dispatchCount(key), 1);
+});
+
+test('interrupted stream surfaces partial evidence and never blind-restarts', async () => {
+  const key = 'stream-interrupted';
+  server.setBehavior(key, {
+    kind: 'stream-interrupt',
+    chunks: ['Hel', 'lo'],
+    completeAfterMs: 60,
+    finalState: 'completed',
+  });
+  const sdk = client();
+  const stream = await sdk.chat.completions.stream(request, { idempotencyKey: key });
+  const error = await (async () => {
+    try {
+      for await (const event of stream) void event;
+      return null;
+    } catch (reason) {
+      return reason;
+    }
+  })();
+  assert.ok(error instanceof StreamInterruptedError, String(error));
+  assert.equal(error.requestId, stream.requestId);
+  assert.equal(error.partialContent, 'Hello');
+  assert.equal(server.dispatchCount(key), 1);
+
+  // Repeating the same operation must not create a second logical dispatch.
+  const sameStream = await sdk.chat.completions.stream(request, { idempotencyKey: key });
+  assert.equal(sameStream, stream);
+  const secondError = await sameStream.finalCompletion().then(() => null, (reason: unknown) => reason);
+  assert.ok(secondError instanceof StreamInterruptedError);
+  assert.equal(server.dispatchCount(key), 1);
+
+  const recovered = await stream.operation.recover({ timeoutMs: 1_000, pollIntervalMs: 10 });
+  assert.equal(recovered.choices[0]?.message.content, 'Hello');
+  assert.deepEqual(recovered.usage, { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 });
+  assert.equal(server.dispatchCount(key), 1);
+});
+
+test('interrupted stream can remain unresolved until server recovery completes', async () => {
+  const key = 'stream-requires-review';
+  server.setBehavior(key, {
+    kind: 'stream-interrupt',
+    chunks: ['partial'],
+    completeAfterMs: 20,
+    finalState: 'requires_review',
+  });
+  const sdk = client();
+  const stream = await sdk.chat.completions.stream(request, { idempotencyKey: key });
+  const error = await stream.finalCompletion().then(() => null, (reason: unknown) => reason);
+  assert.ok(error instanceof StreamInterruptedError);
+
+  const recoveryError = await stream.operation
+    .recover({ timeoutMs: 1_000, pollIntervalMs: 10 })
+    .then(() => null, (reason: unknown) => reason);
+  assert.ok(recoveryError instanceof ReconciliationRequiredError, String(recoveryError));
+  assert.equal(recoveryError.operation?.lastStatus, 'requires_review');
+
+  server.complete(key, 'completed');
+  const recovered = await stream.operation.recover({ timeoutMs: 1_000, pollIntervalMs: 10 });
+  assert.equal(recovered.choices[0]?.message.content, 'partial');
+  assert.equal(server.dispatchCount(key), 1);
+});
+
+test('local stream abort is distinct from server execution and settlement', async () => {
+  const key = 'stream-abort';
+  server.setBehavior(key, {
+    kind: 'stream',
+    chunks: ['a', 'b', 'c'],
+    delayMs: 80,
+  });
+  const sdk = client();
+  const stream = await sdk.chat.completions.stream(request, { idempotencyKey: key });
+  const iterator = stream[Symbol.asyncIterator]();
+  const first = await iterator.next();
+  assert.equal(first.done, false);
+
+  await stream.abort('user cancelled locally');
+  const error = await (async () => {
+    try {
+      for (;;) {
+        const next = await iterator.next();
+        if (next.done) return null;
+      }
+    } catch (reason) {
+      return reason;
+    }
+  })();
+  assert.ok(error instanceof LocalAbortError, String(error));
+  assert.equal(error.serverMayHaveExecuted, true);
+  assert.equal(server.dispatchCount(key), 1);
+
+  await delay(400);
+  assert.equal(server.operation(key)?.status, 'completed');
+  const recovered = await stream.operation.recover({ timeoutMs: 1_000, pollIntervalMs: 10 });
+  assert.equal(recovered.choices[0]?.message.content, 'abc');
+  assert.equal(server.dispatchCount(key), 1);
+});

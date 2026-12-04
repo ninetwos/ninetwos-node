@@ -1,0 +1,574 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+
+export interface TestUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+export type FinalState = 'completed' | 'failed' | 'cancelled' | 'requires_review';
+
+export type ChatBehavior =
+  | {
+      kind: 'normal';
+      delayMs?: number;
+      content?: string;
+      finishReason?: string;
+      usage?: TestUsage;
+    }
+  | {
+      kind: 'http-error';
+      status: number;
+      body: unknown;
+      headers?: Record<string, string>;
+    }
+  | {
+      kind: 'rate-limit-then-normal';
+      failures: number;
+      retryAfterSeconds?: number;
+      content?: string;
+    }
+  | {
+      kind: 'drop-before-headers';
+      completeAfterMs?: number;
+      content?: string;
+      usage?: TestUsage;
+      finalState?: FinalState;
+    }
+  | {
+      kind: 'drop-after-headers';
+      completeAfterMs?: number;
+      content?: string;
+      usage?: TestUsage;
+      finalState?: FinalState;
+    }
+  | {
+      kind: 'hang';
+      content?: string;
+      usage?: TestUsage;
+    }
+  | {
+      kind: 'stream';
+      chunks: string[];
+      usage?: TestUsage;
+      finishReason?: string;
+      delayMs?: number;
+    }
+  | {
+      kind: 'stream-interrupt';
+      chunks: string[];
+      usage?: TestUsage;
+      completeAfterMs?: number;
+      finalState?: FinalState;
+      delayMs?: number;
+    };
+
+interface StoredOperation {
+  key: string;
+  canonicalPayload: string;
+  requestId: string;
+  status: 'processing' | FinalState;
+  response?: Record<string, unknown>;
+  content: string;
+  usage: TestUsage;
+  finishReason: string;
+  requestCount: number;
+  dispatchCount: number;
+  behavior: ChatBehavior;
+  completionTimer?: ReturnType<typeof setTimeout>;
+}
+
+export interface RecordedRequest {
+  method: string;
+  path: string;
+  idempotencyKey?: string;
+  authorization?: string;
+  body?: string;
+}
+
+function canonicalize(value: unknown): string {
+  const normalize = (input: unknown): unknown => {
+    if (input === null || typeof input !== 'object') return input;
+    if (Array.isArray(input)) return input.map(normalize);
+    const record = input as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      if (record[key] !== undefined) out[key] = normalize(record[key]);
+    }
+    return out;
+  };
+  return JSON.stringify(normalize(value));
+}
+
+function defaultUsage(prompt = 11, completion = 7): TestUsage {
+  return { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion };
+}
+
+function completionFor(op: StoredOperation, model: string): Record<string, unknown> {
+  return {
+    id: op.requestId,
+    object: 'chat.completion',
+    created: 1_700_000_000,
+    model,
+    choices: [
+      {
+        index: 0,
+        message: { role: 'assistant', content: op.content },
+        finish_reason: op.finishReason,
+      },
+    ],
+    usage: op.usage,
+  };
+}
+
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json',
+    'content-length': Buffer.byteLength(payload),
+    ...headers,
+  });
+  res.end(payload);
+}
+
+export class TestServer {
+  readonly requests: RecordedRequest[] = [];
+  readonly behaviors = new Map<string, ChatBehavior>();
+  private readonly operations = new Map<string, StoredOperation>();
+  private readonly byRequestId = new Map<string, StoredOperation>();
+  private readonly rateLimitAttempts = new Map<string, number>();
+  private readonly heldResponses = new Map<string, ServerResponse>();
+  private readonly releaseRequested = new Set<string>();
+  private readonly server = createServer((req, res) => {
+    void this.handle(req, res).catch((error) => {
+      if (!res.headersSent) sendJson(res, 500, { error: { code: 'test_server_error', message: String(error) } });
+      else res.destroy();
+    });
+  });
+  private port = 0;
+
+  get origin(): string {
+    return `http://127.0.0.1:${this.port}`;
+  }
+
+  async start(): Promise<void> {
+    await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
+    this.port = (this.server.address() as AddressInfo).port;
+  }
+
+  async stop(): Promise<void> {
+    for (const op of this.operations.values()) {
+      if (op.completionTimer) clearTimeout(op.completionTimer);
+    }
+    for (const res of this.heldResponses.values()) res.destroy();
+    this.heldResponses.clear();
+    await new Promise<void>((resolve) => this.server.close(() => resolve()));
+  }
+
+  reset(): void {
+    for (const op of this.operations.values()) {
+      if (op.completionTimer) clearTimeout(op.completionTimer);
+    }
+    this.operations.clear();
+    this.byRequestId.clear();
+    this.behaviors.clear();
+    this.rateLimitAttempts.clear();
+    this.requests.length = 0;
+  }
+
+  setBehavior(key: string, behavior: ChatBehavior): void {
+    this.behaviors.set(key, behavior);
+  }
+
+  /** Hold a request until the returned function is called. */
+  hold(key: string): () => void {
+    this.behaviors.set(key, { kind: 'hang' });
+    return () => {
+      this.releaseRequested.add(key);
+      const op = this.operations.get(key);
+      if (op) this.finish(op, 'completed');
+    };
+  }
+
+  operation(key: string): { requestId: string; status: string; dispatchCount: number; requestCount: number } | undefined {
+    const op = this.operations.get(key);
+    return op
+      ? {
+          requestId: op.requestId,
+          status: op.status,
+          dispatchCount: op.dispatchCount,
+          requestCount: op.requestCount,
+        }
+      : undefined;
+  }
+
+  dispatchCount(key?: string): number {
+    if (key) return this.operations.get(key)?.dispatchCount ?? 0;
+    return [...this.operations.values()].reduce((sum, op) => sum + op.dispatchCount, 0);
+  }
+
+  /** Force a terminal state; used to model asynchronous server recovery. */
+  complete(key: string, state: FinalState = 'completed'): void {
+    const op = this.operations.get(key);
+    if (!op) throw new Error(`Unknown test operation ${key}`);
+    this.finish(op, state);
+  }
+
+  private finish(op: StoredOperation, state: FinalState): void {
+    if (op.status !== 'processing' && op.status !== 'requires_review') return;
+    op.status = state;
+    op.response = completionFor(op, 'zuv-0.5');
+    const held = this.heldResponses.get(op.key);
+    if (held) {
+      this.heldResponses.delete(op.key);
+      if (!held.destroyed && !held.writableEnded) {
+        sendJson(held, 200, op.response, { 'X-Request-Id': op.requestId });
+      }
+    }
+  }
+
+  private scheduleCompletion(op: StoredOperation, delayMs: number, state: FinalState): void {
+    op.completionTimer = setTimeout(() => this.finish(op, state), delayMs);
+  }
+
+  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', this.origin);
+    const recorded: RecordedRequest = {
+      method: req.method ?? 'GET',
+      path: url.pathname,
+      ...(req.headers['idempotency-key']
+        ? { idempotencyKey: String(req.headers['idempotency-key']) }
+        : {}),
+      ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}),
+    };
+    this.requests.push(recorded);
+
+    if (url.pathname === '/v1/models' && req.method === 'GET') {
+      if (!this.authorized(req)) {
+        sendJson(res, 401, { error: { code: 'invalid_key', message: 'Invalid API key.' } });
+        return;
+      }
+      sendJson(res, 200, {
+        object: 'list',
+        data: [
+          {
+            id: 'zuv-0.5',
+            object: 'model',
+            owned_by: "NINETWO's",
+            pricing: {
+              currency: 'USD',
+              input_per_million_tokens: '$1.00',
+              output_per_million_tokens: '$6.00',
+            },
+          },
+        ],
+      });
+      return;
+    }
+
+    if (url.pathname === '/v1/usage' && req.method === 'GET') {
+      if (!this.authorized(req)) {
+        sendJson(res, 401, { error: { code: 'invalid_key', message: 'Invalid API key.' } });
+        return;
+      }
+      const completed = [...this.operations.values()].filter((op) => op.status === 'completed');
+      const data = completed.map((op) => ({
+        id: randomUUID(),
+        execution_id: op.requestId,
+        model: { id: 'zuv-0.5', name: 'Zuv 0.5' },
+        usage: op.usage,
+        finish_reason: op.finishReason,
+        outcome: 'completed',
+        price: {
+          currency: 'USD',
+          input_per_million_tokens: '$1.00',
+          output_per_million_tokens: '$6.00',
+        },
+        evidence: {
+          digest: 'a'.repeat(64),
+          model_revision: 'rev',
+          tokenizer_revision: 'tok',
+          price_revision: 'price',
+        },
+        created_at: new Date().toISOString(),
+      }));
+      const summary = {
+        requests: data.length,
+        input_tokens: data.reduce((sum, row) => sum + row.usage.prompt_tokens, 0),
+        output_tokens: data.reduce((sum, row) => sum + row.usage.completion_tokens, 0),
+        measured: data.length,
+        errors: 0,
+        completed: data.length,
+        cancelled: 0,
+        infrastructure_failures: 0,
+      };
+      sendJson(res, 200, { object: 'list', summary, data });
+      return;
+    }
+
+    const requestMatch = /^\/v1\/requests\/([0-9a-f-]{36})$/i.exec(url.pathname);
+    if (requestMatch && req.method === 'GET') {
+      if (!this.authorized(req)) {
+        sendJson(res, 401, { error: { code: 'invalid_key', message: 'Invalid API key.' } });
+        return;
+      }
+      const op = this.byRequestId.get(requestMatch[1] as string);
+      if (!op) {
+        sendJson(res, 404, { error: { code: 'not_found', message: 'Request not found.' } });
+        return;
+      }
+      const status =
+        op.status === 'processing'
+          ? 'processing'
+          : op.status === 'completed'
+            ? 'completed'
+            : op.status === 'failed'
+              ? 'failed'
+              : op.status === 'cancelled'
+                ? 'cancelled'
+                : 'requires_review';
+      sendJson(res, 200, {
+        id: op.requestId,
+        status,
+        status_detail:
+          status === 'completed'
+            ? 'The request completed.'
+            : status === 'processing'
+              ? 'The request is being processed.'
+              : status === 'requires_review'
+                ? 'The outcome is being verified before billing is finalised.'
+                : 'The request reached a terminal state.',
+        input_tokens: op.status === 'completed' ? op.usage.prompt_tokens : null,
+        output_tokens: op.status === 'completed' ? op.usage.completion_tokens : null,
+        finish_reason: op.status === 'completed' ? op.finishReason : null,
+        dispatched_at: new Date().toISOString(),
+        first_token_at: null,
+        completed_at: op.status === 'completed' ? new Date().toISOString() : null,
+        created_at: new Date().toISOString(),
+      });
+      return;
+    }
+
+    if (url.pathname === '/v1/chat/completions' && req.method === 'POST') {
+      const raw = await readBody(req);
+      recorded.body = raw;
+      if (!this.authorized(req)) {
+        sendJson(res, 401, { error: { code: 'invalid_key', message: 'Invalid API key.' } });
+        return;
+      }
+      const key = String(req.headers['idempotency-key'] ?? '');
+      if (!key || key.length > 200) {
+        sendJson(res, 400, {
+          error: { code: 'idempotency_key_required', message: 'Supply an Idempotency-Key header.' },
+        });
+        return;
+      }
+      let body: Record<string, unknown>;
+      try {
+        body = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
+        sendJson(res, 400, { error: { code: 'invalid_json', message: 'Invalid JSON body.' } });
+        return;
+      }
+      const canonical = canonicalize(body);
+      const existing = this.operations.get(key);
+      if (existing) {
+        existing.requestCount += 1;
+        if (existing.canonicalPayload !== canonical) {
+          sendJson(
+            res,
+            409,
+            { error: { code: 'idempotency_conflict', message: 'Same key, different payload.' } },
+            { 'X-Request-Id': existing.requestId },
+          );
+          return;
+        }
+        if (existing.status === 'processing' || existing.status === 'requires_review') {
+          sendJson(
+            res,
+            409,
+            {
+              error: {
+                code: 'execution_in_progress',
+                message: 'This idempotent request is already executing.',
+              },
+            },
+            { 'X-Request-Id': existing.requestId },
+          );
+          return;
+        }
+        if (existing.status === 'completed' && existing.response) {
+          sendJson(res, 200, existing.response, { 'X-Request-Id': existing.requestId });
+          return;
+        }
+        sendJson(
+          res,
+          409,
+          { error: { code: 'terminal_outcome', message: 'This execution has reached a terminal outcome.' } },
+          { 'X-Request-Id': existing.requestId },
+        );
+        return;
+      }
+
+      const behavior = this.behaviors.get(key) ?? { kind: 'normal' };
+      if (behavior.kind === 'http-error') {
+        sendJson(res, behavior.status, behavior.body, behavior.headers);
+        return;
+      }
+      if (behavior.kind === 'rate-limit-then-normal') {
+        const attempts = (this.rateLimitAttempts.get(key) ?? 0) + 1;
+        this.rateLimitAttempts.set(key, attempts);
+        if (attempts <= behavior.failures) {
+          sendJson(
+            res,
+            429,
+            { error: { code: 'rate_limit_exceeded', message: 'Rate limit exceeded.' } },
+            { 'Retry-After': String(behavior.retryAfterSeconds ?? 0) },
+          );
+          return;
+        }
+      }
+
+      const op: StoredOperation = {
+        key,
+        canonicalPayload: canonical,
+        requestId: randomUUID(),
+        status: 'processing',
+        content:
+          behavior.kind === 'normal' ||
+            behavior.kind === 'hang' ||
+            behavior.kind === 'drop-before-headers' ||
+            behavior.kind === 'drop-after-headers'
+            ? (behavior.content ?? 'Hello from Zuv.')
+            : behavior.kind === 'rate-limit-then-normal'
+              ? (behavior.content ?? 'Hello after retry.')
+              : behavior.kind === 'stream' || behavior.kind === 'stream-interrupt'
+                ? behavior.chunks.join('')
+                : 'Recovered answer.',
+        usage: 'usage' in behavior && behavior.usage ? behavior.usage : defaultUsage(),
+        finishReason:
+          ('finishReason' in behavior ? behavior.finishReason : undefined) ?? 'stop',
+        requestCount: 1,
+        dispatchCount: 1,
+        behavior,
+      };
+      this.operations.set(key, op);
+      this.byRequestId.set(op.requestId, op);
+
+      if (behavior.kind === 'drop-before-headers') {
+        this.scheduleCompletion(op, behavior.completeAfterMs ?? 50, behavior.finalState ?? 'completed');
+        req.socket.destroy();
+        return;
+      }
+      if (behavior.kind === 'hang') {
+        this.heldResponses.set(key, res);
+        if (this.releaseRequested.has(key)) this.finish(op, 'completed');
+        return;
+      }
+
+      const model = typeof body.model === 'string' ? body.model : 'zuv-0.5';
+      if (body.stream === true) {
+        const streamBehavior: Extract<ChatBehavior, { kind: 'stream' | 'stream-interrupt' }> =
+          behavior.kind === 'stream' || behavior.kind === 'stream-interrupt'
+            ? behavior
+            : { kind: 'stream', chunks: [op.content], usage: op.usage, finishReason: op.finishReason };
+        await this.handleStream(res, op, streamBehavior, model);
+        return;
+      }
+
+      if (behavior.kind === 'drop-after-headers') {
+        res.writeHead(200, {
+          'content-type': 'application/json',
+          'x-request-id': op.requestId,
+        });
+        res.flushHeaders();
+        res.write('{"id":', () => res.socket?.destroy());
+        this.scheduleCompletion(op, behavior.completeAfterMs ?? 50, behavior.finalState ?? 'completed');
+        return;
+      }
+
+      const delay = behavior.kind === 'normal' ? (behavior.delayMs ?? 0) : 0;
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      this.finish(op, 'completed');
+      sendJson(res, 200, op.response, { 'X-Request-Id': op.requestId });
+    }
+  }
+
+  private authorized(req: IncomingMessage): boolean {
+    return /^Bearer ntw_[A-Za-z0-9_-]+$/.test(String(req.headers.authorization ?? ''));
+  }
+
+  private async handleStream(
+    res: ServerResponse,
+    op: StoredOperation,
+    behavior: Extract<ChatBehavior, { kind: 'stream' | 'stream-interrupt' }>,
+    model: string,
+  ): Promise<void> {
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+      'x-request-id': op.requestId,
+    });
+    res.flushHeaders();
+    const write = async (payload: unknown): Promise<void> => {
+      if (res.destroyed || res.writableEnded) return;
+      await new Promise<void>((resolve) => {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`, () => resolve());
+      });
+    };
+    const delay = behavior.delayMs ?? 0;
+    let index = 0;
+    for (const content of behavior.chunks) {
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      await write({
+        id: op.requestId,
+        object: 'chat.completion.chunk',
+        created: 1_700_000_000,
+        model,
+        choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }],
+      });
+      index += 1;
+      if (behavior.kind === 'stream-interrupt' && index >= behavior.chunks.length) break;
+    }
+    if (behavior.kind === 'stream-interrupt') {
+      res.socket?.destroy();
+      this.scheduleCompletion(
+        op,
+        behavior.completeAfterMs ?? 50,
+        behavior.finalState ?? 'completed',
+      );
+      return;
+    }
+    const finishReason = behavior.finishReason ?? 'stop';
+    await write({
+      id: op.requestId,
+      object: 'chat.completion.chunk',
+      created: 1_700_000_000,
+      model,
+      choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
+    });
+    await write({ usage: op.usage });
+    this.finish(op, 'completed');
+    if (!res.destroyed && !res.writableEnded) {
+      res.write('data: [DONE]\n\n');
+      res.end();
+    }
+  }
+}

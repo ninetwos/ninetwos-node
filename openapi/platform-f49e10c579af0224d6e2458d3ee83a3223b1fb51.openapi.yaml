@@ -1,0 +1,1186 @@
+openapi: '3.0.3'
+info:
+  title: NINETWO's Zuv 0.5 Inference API
+  version: '0.5.0'
+  description: |
+    OpenAI-compatible inference API for Zuv 0.5.
+    Authenticated, metered, prepaid inference with exact token accounting.
+servers:
+  - url: 'https://api.example.com'
+    description: Production placeholder — replace with the canonical API origin for your deployment
+  - url: 'http://localhost:3000'
+    description: Local development only
+paths:
+  /v1/models:
+    get:
+      summary: List available models
+      description: Returns only models that completed the deployment, availability, entitlement and discoverability lifecycle. Empty by default; internal acceptance does not imply public discovery.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of models
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object:
+                    type: string
+                    example: list
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Model'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/chat/completions:
+    post:
+      summary: Create a chat completion
+      description: |
+        OpenAI-compatible chat completion with prepaid financial reservation.
+        Requires Idempotency-Key header for paid requests.
+        No GPU execution before a confirmed reservation.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            maxLength: 200
+          description: Unique key for idempotent request processing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatCompletionRequest'
+      responses:
+        '200':
+          description: Chat completion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatCompletion'
+            text/event-stream:
+              schema:
+                type: string
+                description: SSE stream (when stream=true)
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          description: Insufficient funds
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Model unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/requests/{id}:
+    get:
+      summary: Get request status
+      description: Return the authorised state of an inference request.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Request state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestState'
+        '404':
+          description: Request not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/usage:
+    get:
+      summary: Get usage history
+      description: Return project-scoped inference usage and charge history from immutable metering records.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: key
+          in: query
+          description: Optional credential ID filter. Must belong to the authenticated project.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Usage records and the authoritative aggregate for the same window
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object:
+                    type: string
+                    example: list
+                  summary:
+                    $ref: '#/components/schemas/UsageSummary'
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MeteringRecord'
+  /api/credits/summary:
+    get:
+      summary: Get organisation credit balances
+      description: Purchased and promotional balances from the authoritative ledger and verified provenance. Requires an organisation owner or administrator session.
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Credit summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Ledger unavailable; balances are not fabricated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+  /api/credits/history:
+    get:
+      summary: Get credit history
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Credit history page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CreditHistoryItem'
+                  nextCursor:
+                    type: string
+                    nullable: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/credits/codes/redeem:
+    post:
+      summary: Redeem a promotional code for the selected organisation
+      description: Definitive success is returned only after the Formance credit is verified. Pending outcomes are recoverable by redemption id.
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            maxLength: 200
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  maxLength: 80
+      responses:
+        '200':
+          description: Redemption applied or not completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RedemptionResponse'
+        '202':
+          description: Redemption pending ledger confirmation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RedemptionResponse'
+        '400':
+          description: Invalid code (neutral error)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+        '429':
+          description: Too many attempts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+        '503':
+          description: Credit issuance disabled or ledger unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+  /api/credits/redemptions/{id}:
+    get:
+      summary: Get a redemption status
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Redemption status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RedemptionResponse'
+        '404':
+          description: Not found in this organisation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+  /api/admin/credits/grants:
+    get:
+      summary: List grants (platform permission required)
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: organizationId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            maximum: 100
+      responses:
+        '200':
+          description: Grant register
+        '403':
+          description: Platform permission required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+    post:
+      summary: Request a manual grant
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            maxLength: 200
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualGrantRequest'
+      responses:
+        '201':
+          description: Grant requested or approved by explicit policy
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Platform permission or approved operator policy required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+  /api/admin/credits/grants/{id}:
+    get:
+      summary: Get grant detail and immutable evidence
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Grant detail
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+  /api/admin/credits/grants/{id}/approve:
+    post:
+      summary: Approve or reject a pending grant
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision, explanation]
+              properties:
+                decision:
+                  type: string
+                  enum: [approved, rejected]
+                explanation:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Decision recorded
+        '403':
+          description: Self-approval or permission denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+        '409':
+          description: Grant is not pending
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+  /api/admin/credits/grants/{id}/revoke:
+    post:
+      summary: Revoke unspent promotional credit
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, approvalReference]
+              properties:
+                reason:
+                  type: string
+                  maxLength: 500
+                approvalReference:
+                  type: string
+                  maxLength: 200
+                amountUnits:
+                  type: string
+                  description: Integer USD/9 units; defaults to all unreserved credit
+      responses:
+        '202':
+          description: Revocation submitted
+        '403':
+          description: Permission denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+        '409':
+          description: No unreserved promotional credit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+  /api/admin/credits/campaigns:
+    get:
+      summary: List campaigns
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Campaign register
+    post:
+      summary: Create a draft campaign
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, kind]
+              properties:
+                name:
+                  type: string
+                  maxLength: 120
+                kind:
+                  type: string
+                  enum: [welcome, promotion, service, referral, partner, correction, manual]
+                grantAmountUnits:
+                  type: string
+                minAmountUnits:
+                  type: string
+                maxAmountUnits:
+                  type: string
+                approvedBudgetUnits:
+                  type: string
+                startsAt:
+                  type: string
+                  format: date-time
+                endsAt:
+                  type: string
+                  format: date-time
+                expiryPolicy:
+                  type: object
+                eligibilityPolicy:
+                  type: object
+                maxRedemptions:
+                  type: integer
+                maxRedemptionsPerOrg:
+                  type: integer
+                maxGrantsPerOrg:
+                  type: integer
+      responses:
+        '201':
+          description: Draft campaign created
+        '403':
+          description: Permission denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+  /api/admin/credits/codes/generate:
+    post:
+      summary: Generate codes and return plaintext once
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [campaignId, count, maxRedemptions]
+              properties:
+                campaignId:
+                  type: string
+                  format: uuid
+                count:
+                  type: integer
+                  minimum: 1
+                  maximum: 500
+                maxRedemptions:
+                  type: integer
+                  minimum: 1
+                prefix:
+                  type: string
+                  maxLength: 24
+                startsAt:
+                  type: string
+                  format: date-time
+                endsAt:
+                  type: string
+                  format: date-time
+      responses:
+        '201':
+          description: Plaintext codes (only response where they appear)
+        '403':
+          description: Permission denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+  /api/admin/credits/codes/{id}/revoke:
+    post:
+      summary: Revoke a redemption code
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        '200':
+          description: Code revoked
+        '403':
+          description: Permission denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+  /api/admin/credits/reconciliation:
+    get:
+      summary: List reconciliation runs
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Reconciliation history
+    post:
+      summary: Run bounded reconciliation against Formance
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Reconciliation result
+        '503':
+          description: Ledger unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditError'
+  /api/admin/credits/overview:
+    get:
+      summary: Credit operations overview
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Authoritative credit projections
+  /api/admin/credits/approvals:
+    get:
+      summary: Pending grant and revocation approvals
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Pending approvals
+  /api/admin/credits/campaigns/{id}:
+    post:
+      summary: Submit, review, activate, pause or close a campaign
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Campaign updated
+  /api/admin/credits/codes:
+    get:
+      summary: List redemption-code metadata (never plaintext)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Code register
+  /api/admin/credits/service-principals:
+    post:
+      summary: Create a scoped workload identity and return its token once
+      security:
+        - cookieAuth: []
+      responses:
+        '201':
+          description: Service principal created
+  /api/admin/credits/service-principals/{id}/revoke:
+    post:
+      summary: Revoke a workload identity
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Service principal revoked
+  /api/admin/credits/expiry-actions/{id}/approve:
+    post:
+      summary: Independently approve or reject a requested revocation
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Revocation decision recorded
+  /api/admin/credits/activation:
+    post:
+      summary: Append a suspend event or consume an owner approval for activate/resume
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Control event recorded
+  /api/admin/credits/program/policies:
+    post:
+      summary: Approve a canonical programme policy revision and digest
+      security:
+        - cookieAuth: []
+      responses:
+        '201':
+          description: Programme policy revision recorded
+  /api/admin/credits/activation/approvals:
+    post:
+      summary: Record a programme-owner activation/resume approval bound to the current policy digest
+      security:
+        - cookieAuth: []
+      responses:
+        '201':
+          description: Owner approval recorded
+  /api/admin/credits/activation/approvals/{id}/revoke:
+    post:
+      summary: Revoke an unconsumed owner activation approval
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Approval revoked
+  /api/admin/credits/campaigns/exceptions:
+    get:
+      summary: List over-budget recovery exceptions
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Campaign recovery exceptions
+  /api/admin/credits/campaigns/exceptions/{id}/resolve:
+    post:
+      summary: Resolve an over-budget recovery exception by increasing budget or closing the campaign
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Exception resolved
+  /api/admin/credits/codes/batches:
+    get:
+      summary: List one-time code-generation batches for lost-response recovery
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Code batches
+  /api/admin/credits/codes/batches/{id}/invalidate:
+    post:
+      summary: Invalidate an unredeemed code batch before regeneration
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Batch invalidated and its active codes revoked
+  /api/internal/credits/system-grants:
+    post:
+      summary: Scoped workload issuance against an approved campaign
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Grant created or replayed
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: ntw_
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-ntw-session
+  schemas:
+    Model:
+      type: object
+      properties:
+        id:
+          type: string
+          example: zuv-0.5
+        object:
+          type: string
+          example: model
+        owned_by:
+          type: string
+          example: NINETWO's
+        pricing:
+          type: object
+          description: Active customer price; cached and uncached input use the same rate.
+          properties:
+            currency:
+              type: string
+              example: USD
+            input_per_million_tokens:
+              type: string
+              example: $1.25
+            output_per_million_tokens:
+              type: string
+              example: $2.85
+    ChatCompletionRequest:
+      type: object
+      required: [model, messages, max_completion_tokens]
+      properties:
+        model:
+          type: string
+          enum: [zuv-0.5]
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [role, content]
+            properties:
+              role:
+                type: string
+                enum: [system, user, assistant]
+              content:
+                type: string
+                maxLength: 32768
+        max_completion_tokens:
+          type: integer
+          minimum: 1
+          maximum: 4096
+        temperature:
+          type: number
+          minimum: 0
+          maximum: 2
+        top_p:
+          type: number
+          minimum: 0
+          maximum: 1
+        stop:
+          type: array
+          maxItems: 4
+          items:
+            type: string
+        stream:
+          type: boolean
+          default: false
+        stream_options:
+          type: object
+          properties:
+            include_usage:
+              type: boolean
+    ChatCompletion:
+      type: object
+      properties:
+        id:
+          type: string
+        object:
+          type: string
+          example: chat.completion
+        created:
+          type: integer
+        model:
+          type: string
+          example: zuv-0.5
+        choices:
+          type: array
+          items:
+            type: object
+            properties:
+              index:
+                type: integer
+              message:
+                type: object
+                properties:
+                  role:
+                    type: string
+                  content:
+                    type: string
+              finish_reason:
+                type: string
+                enum: [stop, length, cancelled]
+        usage:
+          $ref: '#/components/schemas/Usage'
+    Usage:
+      type: object
+      properties:
+        prompt_tokens:
+          type: integer
+        completion_tokens:
+          type: integer
+        total_tokens:
+          type: integer
+    UsageSummary:
+      type: object
+      description: Aggregate of immutable inference_metering for the requested window and optional key filter.
+      properties:
+        requests:
+          type: integer
+        input_tokens:
+          type: integer
+        output_tokens:
+          type: integer
+        measured:
+          type: integer
+        errors:
+          type: integer
+          description: Non-completed metering outcomes (cancelled + infrastructure failure).
+        completed:
+          type: integer
+        cancelled:
+          type: integer
+        infrastructure_failures:
+          type: integer
+    RequestState:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [queued, processing, completed, failed, cancelled, requires_review]
+        status_detail:
+          type: string
+          description: Customer-facing explanation; internal state-machine names are not exposed.
+        input_tokens:
+          type: integer
+          nullable: true
+        output_tokens:
+          type: integer
+          nullable: true
+        finish_reason:
+          type: string
+          nullable: true
+        dispatched_at:
+          type: string
+          format: date-time
+          nullable: true
+        first_token_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    MeteringRecord:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        execution_id:
+          type: string
+          format: uuid
+        model:
+          type: object
+          properties:
+            id:
+              type: string
+              example: zuv-0.5
+            name:
+              type: string
+              example: Zuv 0.5
+        usage:
+          $ref: '#/components/schemas/Usage'
+        finish_reason:
+          type: string
+        outcome:
+          type: string
+          enum: [completed, cancelled, infrastructure_failure]
+        price:
+          type: object
+          nullable: true
+          properties:
+            currency:
+              type: string
+              example: USD
+            input_per_million_tokens:
+              type: string
+              example: $1.00
+            output_per_million_tokens:
+              type: string
+              example: $6.00
+        evidence:
+          type: object
+          description: Support/reconciliation detail; not the primary customer price or model name.
+          properties:
+            digest:
+              type: string
+            model_revision:
+              type: string
+            tokenizer_revision:
+              type: string
+            price_revision:
+              type: string
+        created_at:
+          type: string
+          format: date-time
+    CreditError:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: invalid_code
+    CreditSummary:
+      type: object
+      properties:
+        asset:
+          type: string
+          example: USD/9
+        totalAvailable:
+          type: string
+          nullable: true
+          description: Integer USD/9 units; null when provenance cannot be verified
+        purchasedAvailable:
+          type: string
+          nullable: true
+        promotionalAvailable:
+          type: string
+          nullable: true
+        totalReserved:
+          type: string
+        purchasedReserved:
+          type: string
+        promotionalReserved:
+          type: string
+        promotionalExpiring:
+          type: string
+          nullable: true
+        promotionalExpiresAt:
+          type: string
+          format: date-time
+          nullable: true
+        observedAt:
+          type: string
+          format: date-time
+        consistency:
+          type: string
+          example: observation_interval
+        reconciliation:
+          type: string
+          enum: [attributed, unknown]
+    CreditHistoryItem:
+      type: object
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [credit, usage, expiry, revocation]
+        label:
+          type: string
+        amountUnits:
+          type: string
+        asset:
+          type: string
+          example: USD/9
+        status:
+          type: string
+          enum: [pending, applied, failed]
+        occurredAt:
+          type: string
+          format: date-time
+        reference:
+          type: string
+        ledgerTransactionId:
+          type: string
+          nullable: true
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+    RedemptionResponse:
+      type: object
+      properties:
+        redemption:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            state:
+              type: string
+              enum: [pending, applied, failed]
+            amountUnits:
+              type: string
+              nullable: true
+            asset:
+              type: string
+              example: USD/9
+            createdAt:
+              type: string
+              format: date-time
+            appliedAt:
+              type: string
+              format: date-time
+              nullable: true
+            grantId:
+              type: string
+              format: uuid
+              nullable: true
+    ManualGrantRequest:
+      type: object
+      required: [organizationId, amountUnits, reasonCode, explanation]
+      properties:
+        organizationId:
+          type: string
+          format: uuid
+        beneficiaryUserId:
+          type: string
+          format: uuid
+          nullable: true
+        amountUnits:
+          type: string
+          description: Canonical positive integer USD/9 units
+        reasonCode:
+          type: string
+          enum: [PROMOTION, SERVICE_CREDIT, GOODWILL, CORRECTION]
+        explanation:
+          type: string
+          maxLength: 1000
+        campaignId:
+          type: string
+          format: uuid
+          nullable: true
+        expiryPolicy:
+          type: object
+          description: Required for non-campaign grants; campaign grants inherit the approved campaign policy
+        approvalReference:
+          type: string
+          nullable: true
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
