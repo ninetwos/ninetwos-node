@@ -113,7 +113,12 @@ root, so replacing it cannot accidentally change the stable SDK surface.
 - The SDK copies `X-Request-Id` into `error.requestId` and the operation's
   recovery state for every error response.
 - A completed same-key/same-payload replay returns the stored response with
-  `X-Request-Id`, even if the original request was streaming.
+  `X-Request-Id`, even if the original request was streaming. For an
+  originally streaming request this replay is a normal JSON
+  `chat.completion` (`Content-Type: application/json`), not SSE. The SDK
+  detects it in the streaming path and exposes a completed replay with
+  `replayed=true`, replay metadata and a single `completion` event; it does
+  not re-execute or feed JSON to the SSE parser.
 - An unfinished same-key replay returns `409` with `X-Request-Id`.
 - `GET /v1/requests/{id}` returns public lifecycle status; `requires_review`
   means the server has not finalized the outcome.

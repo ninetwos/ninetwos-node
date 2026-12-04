@@ -75,6 +75,47 @@ test('streaming yields chunks, authoritative usage and terminal completion', asy
   assert.equal(server.dispatchCount(key), 1);
 });
 
+test('completed streaming replay is surfaced as JSON completion without redispatch', async () => {
+  const key = 'stream-json-replay';
+  server.setBehavior(key, {
+    kind: 'stream',
+    chunks: ['Hello', ' replay'],
+    usage: { prompt_tokens: 11, completion_tokens: 2, total_tokens: 13 },
+    finishReason: 'stop',
+  });
+
+  const firstClient = client();
+  const first = await firstClient.chat.completions.stream(request, { idempotencyKey: key });
+  assert.equal(first.replayed, false);
+  assert.equal(first.replay, undefined);
+  const firstCompletion = await first.finalCompletion();
+  assert.equal(server.dispatchCount(key), 1);
+
+  // A separate client retries the same logical streaming operation. The
+  // server has settled it, so it replays a normal JSON chat completion.
+  const replay = await client().chat.completions.stream(request, { idempotencyKey: key });
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.replay?.transport, 'json');
+  assert.match(replay.replay?.contentType ?? '', /application\/json/);
+  assert.equal(replay.requestId, firstCompletion.id);
+  assert.equal(replay.operation.requestId, firstCompletion.id);
+
+  const events = [];
+  for await (const event of replay) events.push(event);
+  assert.equal(events.length, 1);
+  assert.equal(events[0]?.type, 'completion');
+  if (events[0]?.type === 'completion') {
+    assert.deepEqual(events[0].completion, firstCompletion);
+    assert.equal(events[0].replay.replayed, true);
+    assert.equal(events[0].replay.operationId, replay.operation.id);
+  }
+
+  assert.deepEqual(await replay.finalCompletion(), firstCompletion);
+  assert.equal(await replay.text(), 'Hello replay');
+  assert.equal(server.dispatchCount(key), 1);
+  assert.equal(server.operation(key)?.requestCount, 2);
+});
+
 test('include_usage=false is preserved and does not fabricate usage', async () => {
   const key = 'stream-no-usage';
   server.setBehavior(key, {

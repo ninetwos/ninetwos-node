@@ -60,7 +60,11 @@ export {
 } from './errors.js';
 export type { NinetwosErrorOptions, RetryClass, TimeoutPhase } from './errors.js';
 export { ChatCompletionStream } from './streaming/chat-stream.js';
-export type { ChatStreamEvent } from './streaming/chat-stream.js';
+export type {
+  ChatCompletionReplayInit,
+  ChatCompletionReplayMetadata,
+  ChatStreamEvent,
+} from './streaming/chat-stream.js';
 export { FetchTransport } from './transport/fetch-transport.js';
 export type {
   Transport,

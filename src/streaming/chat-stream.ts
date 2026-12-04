@@ -16,12 +16,30 @@ import type {
 import type { TransportStreamState } from '../transport/transport.js';
 import { parseSSE, SSEIdleTimeoutError } from './sse.js';
 
+/** Metadata for a streaming call that the server answered with a stored JSON completion. */
+export interface ChatCompletionReplayMetadata {
+  replayed: true;
+  /** The replay arrived as a normal JSON response, not an SSE stream. */
+  transport: 'json';
+  contentType: string;
+  requestId: string | undefined;
+  operationId: string;
+  idempotencyKey: string;
+  payloadDigest: string;
+}
+
 export type ChatStreamEvent =
   | { type: 'chunk'; chunk: ChatCompletionChunk }
   | { type: 'usage'; usage: TokenUsage }
-  | { type: 'done'; finishReason: string | null };
+  | { type: 'done'; finishReason: string | null }
+  | {
+      type: 'completion';
+      completion: ChatCompletion;
+      replay: ChatCompletionReplayMetadata;
+    };
 
 export interface ChatCompletionStreamInit {
+  mode?: 'live';
   body: ReadableStream<Uint8Array>;
   requestId: string | undefined;
   operation: Operation;
@@ -30,6 +48,14 @@ export interface ChatCompletionStreamInit {
   signal: AbortSignal | undefined;
   dispose: () => void;
   cancelTransport: (reason?: unknown) => Promise<void>;
+}
+
+export interface ChatCompletionReplayInit {
+  mode: 'replay';
+  completion: ChatCompletion;
+  requestId: string | undefined;
+  operation: Operation;
+  contentType: string;
 }
 
 interface AccumulatedChoice {
@@ -67,7 +93,12 @@ function isUsageEnvelope(value: unknown): value is { usage: TokenUsage } {
 export class ChatCompletionStream implements AsyncIterable<ChatStreamEvent> {
   readonly requestId: string | undefined;
   readonly operation: Operation;
-  private readonly init: ChatCompletionStreamInit;
+  /** True when the server answered a streaming call with a stored JSON completion. */
+  readonly replayed: boolean;
+  /** Present only for a JSON completed replay; never set for a live SSE stream. */
+  readonly replay: ChatCompletionReplayMetadata | undefined;
+  private readonly init: ChatCompletionStreamInit | undefined;
+  private readonly replayCompletion: ChatCompletion | undefined;
   private readonly events: ChatStreamEvent[] = [];
   private readonly waiters = new Set<() => void>();
   private readonly choices = new Map<number, AccumulatedChoice>();
@@ -79,7 +110,43 @@ export class ChatCompletionStream implements AsyncIterable<ChatStreamEvent> {
   private runPromise: Promise<void> | undefined;
   private localAbortRequested = false;
 
-  constructor(init: ChatCompletionStreamInit) {
+  constructor(init: ChatCompletionStreamInit | ChatCompletionReplayInit) {
+    if (init.mode === 'replay') {
+      this.replayed = true;
+      this.init = undefined;
+      this.replayCompletion = init.completion;
+      this.requestId = init.requestId ?? init.completion.id;
+      this.operation = init.operation;
+      this.replay = {
+        replayed: true,
+        transport: 'json',
+        contentType: init.contentType,
+        requestId: this.requestId,
+        operationId: init.operation.id,
+        idempotencyKey: init.operation.idempotencyKey,
+        payloadDigest: init.operation.payloadDigest,
+      };
+      this.lastUsage = init.completion.usage;
+      for (const choice of init.completion.choices) {
+        this.choices.set(choice.index, {
+          role: choice.message.role,
+          content: choice.message.content ?? '',
+          finishReason: choice.finish_reason,
+        });
+      }
+      this.events.push({
+        type: 'completion',
+        completion: init.completion,
+        replay: this.replay,
+      });
+      this.finished = true;
+      this.runPromise = Promise.resolve();
+      return;
+    }
+
+    this.replayed = false;
+    this.replay = undefined;
+    this.replayCompletion = undefined;
     this.init = init;
     this.requestId = init.requestId;
     this.operation = init.operation;
@@ -142,9 +209,10 @@ export class ChatCompletionStream implements AsyncIterable<ChatStreamEvent> {
         operation: this.operation.toJSON(),
       });
     }
+    const transportState = this.init?.transportState;
     if (
       this.localAbortRequested ||
-      this.init.transportState.userAborted ||
+      transportState?.userAborted ||
       (error instanceof Error &&
         (error.name === 'AbortError' || (error as NodeJS.ErrnoException).code === 'ABORT_ERR'))
     ) {
@@ -152,18 +220,18 @@ export class ChatCompletionStream implements AsyncIterable<ChatStreamEvent> {
         code: 'aborted',
         cause: error,
         requestId: this.requestId,
-        serverMayHaveExecuted: this.init.transportState.dispatchStarted,
+        serverMayHaveExecuted: transportState?.dispatchStarted ?? false,
         operation: this.operation.toJSON(),
       });
     }
-    if (this.init.transportState.timedOutPhase) {
+    if (transportState?.timedOutPhase) {
       return new TimeoutError(
-        `The stream timed out during ${this.init.transportState.timedOutPhase}.`,
+        `The stream timed out during ${transportState.timedOutPhase}.`,
         {
           code: 'timeout',
           cause: error,
           requestId: this.requestId,
-          phase: this.init.transportState.timedOutPhase,
+          phase: transportState.timedOutPhase,
           operation: this.operation.toJSON(),
         },
       );
@@ -186,9 +254,11 @@ export class ChatCompletionStream implements AsyncIterable<ChatStreamEvent> {
   }
 
   private async run(): Promise<void> {
+    const init = this.init;
+    if (!init) return;
     try {
-      for await (const event of parseSSE(this.init.body, {
-        signal: this.init.signal,
+      for await (const event of parseSSE(init.body, {
+        signal: init.signal,
         idleTimeoutMs: this.idleTimeoutMs,
       })) {
         if (event.data === '[DONE]') {
@@ -232,12 +302,12 @@ export class ChatCompletionStream implements AsyncIterable<ChatStreamEvent> {
     } finally {
       this.finished = true;
       this.notify();
-      this.init.dispose();
+      init.dispose();
     }
   }
 
   private get idleTimeoutMs(): number | undefined {
-    return this.init.idleTimeoutMs;
+    return this.init?.idleTimeoutMs;
   }
 
   private currentFinishReason(): string | null {
@@ -249,8 +319,10 @@ export class ChatCompletionStream implements AsyncIterable<ChatStreamEvent> {
 
   /** Abort the local HTTP response. Server execution/settlement may continue. */
   async abort(reason?: unknown): Promise<void> {
+    // A completed JSON replay has no live response to abort.
+    if (this.replayed) return;
     this.localAbortRequested = true;
-    await this.init.cancelTransport(reason);
+    await this.init?.cancelTransport(reason);
   }
 
   async *[Symbol.asyncIterator](): AsyncIterator<ChatStreamEvent> {
@@ -272,6 +344,7 @@ export class ChatCompletionStream implements AsyncIterable<ChatStreamEvent> {
 
   /** Consume the stream and return the server-authoritative final completion. */
   async finalCompletion(): Promise<ChatCompletion> {
+    if (this.replayCompletion) return this.replayCompletion;
     await this.start();
     if (this.failure) throw this.failure;
     if (!this.lastUsage) {
@@ -307,6 +380,7 @@ export class ChatCompletionStream implements AsyncIterable<ChatStreamEvent> {
 
   /** Consume the stream and return concatenated assistant text. */
   async text(): Promise<string> {
+    if (this.replayCompletion) return this.partialContent();
     await this.start();
     if (this.failure) throw this.failure;
     return this.partialContent();

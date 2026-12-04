@@ -105,4 +105,7 @@ A custom transport (for a proxy, test harness or future runtime) must:
   `details` and `retryClass`;
 - never retry a POST that may have dispatched with a new identity;
 - never retry `idempotency_conflict` or `terminal_outcome`;
+- treat a successful `application/json` response to a streaming call as a
+  completed replay: expose the stored completion through the streaming API
+  with replay metadata, never feed it to the SSE parser and never re-execute;
 - expose `X-Request-Id` as `requestId` whenever present.

@@ -128,6 +128,13 @@ usage if the server did not provide it. Streams are replayable within the
 process; a second consumer sees the same events. The SDK never blindly
 restarts an interrupted stream.
 
+If a same-key streaming retry reaches an already-settled execution, the server
+replays it as a normal JSON `chat.completion` (`Content-Type:
+application/json`), not SSE. The SDK surfaces that as a completed replay:
+`stream.replayed === true`, `stream.replay` metadata, one `completion` event,
+and `finalCompletion()` returning the stored completion. It does not issue a
+second dispatch or pretend the replay was a live SSE stream.
+
 ### AbortSignal
 
 Every request accepts `signal`. Aborting is a **local** action:

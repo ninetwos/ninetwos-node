@@ -133,6 +133,32 @@ function assertNodeRuntime(): void {
   }
 }
 
+function mediaType(contentType: string | null): string {
+  return (contentType ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
+}
+
+function isJsonContentType(contentType: string | null): boolean {
+  return mediaType(contentType) === 'application/json';
+}
+
+function isEventStreamContentType(contentType: string | null): boolean {
+  return mediaType(contentType) === 'text/event-stream';
+}
+
+function isChatCompletion(value: unknown): value is ChatCompletion {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === 'string' &&
+    record.object === 'chat.completion' &&
+    typeof record.created === 'number' &&
+    typeof record.model === 'string' &&
+    Array.isArray(record.choices) &&
+    record.usage !== null &&
+    typeof record.usage === 'object'
+  );
+}
+
 function isAmbiguousRecoverable(error: NinetwosError): boolean {
   if (
     error instanceof LocalAbortError ||
@@ -408,6 +434,72 @@ export class NinetwosClient implements OperationHost {
           retry: this.retry,
           ...(options?.signal ? { signal: options.signal } : {}),
         });
+        const contentType = response.headers.get('content-type');
+        if (isJsonContentType(contentType)) {
+          // A same-key retry of an already-settled streaming request is
+          // replayed by the server as a normal JSON chat completion. Surface
+          // it as a completed replay; do not feed JSON to the SSE parser and
+          // do not issue another request.
+          let text: string;
+          try {
+            text = await new Response(response.body).text();
+          } catch (error) {
+            throw new ResponseInterruptedError('The JSON replay body was interrupted.', {
+              code: 'response_interrupted',
+              cause: error,
+              requestId: response.requestId,
+              status: response.status,
+              headers: response.headers,
+            });
+          } finally {
+            response.dispose();
+          }
+          let payload: unknown;
+          try {
+            payload = JSON.parse(text);
+          } catch (error) {
+            throw new InvalidResponseError('The JSON replay was not valid JSON.', {
+              code: 'invalid_response',
+              cause: error,
+              requestId: response.requestId,
+              status: response.status,
+              headers: response.headers,
+              body: text,
+            });
+          }
+          if (!isChatCompletion(payload)) {
+            throw new InvalidResponseError('The JSON replay was not a chat completion.', {
+              code: 'invalid_response',
+              requestId: response.requestId,
+              status: response.status,
+              headers: response.headers,
+              body: payload,
+            });
+          }
+          operation.requestId = response.requestId ?? payload.id;
+          operation.lastStatus = 'completed';
+          return new ChatCompletionStream({
+            mode: 'replay',
+            completion: payload,
+            requestId: operation.requestId,
+            operation,
+            contentType: contentType ?? 'application/json',
+          });
+        }
+        if (!isEventStreamContentType(contentType)) {
+          await response.cancel('unsupported streaming content type').catch(() => undefined);
+          throw new InvalidResponseError(
+            `Expected text/event-stream or application/json but received ${
+              contentType ?? 'no Content-Type'
+            }.`,
+            {
+              code: 'invalid_response',
+              requestId: response.requestId,
+              status: response.status,
+              headers: response.headers,
+            },
+          );
+        }
         operation.requestId = response.requestId ?? operation.requestId;
         return new ChatCompletionStream({
           body: response.body,
