@@ -35,6 +35,26 @@ const request = {
   stream_options: { include_usage: true },
 };
 
+/** Poll the mock server's durable state instead of relying on fixed sleeps. */
+async function waitForOperationStatus(
+  key: string,
+  expected: string,
+  timeoutMs = 5_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const operation = server.operation(key);
+    if (operation?.status === expected) return;
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `Timed out after ${timeoutMs}ms waiting for operation ${key} to become ` +
+          `'${expected}' (last status: ${operation?.status ?? 'missing'}).`,
+      );
+    }
+    await delay(10);
+  }
+}
+
 test('streaming yields chunks, authoritative usage and terminal completion', async () => {
   const key = 'stream-ok';
   server.setBehavior(key, {
@@ -242,7 +262,7 @@ test('local stream abort is distinct from server execution and settlement', asyn
   assert.equal(error.serverMayHaveExecuted, true);
   assert.equal(server.dispatchCount(key), 1);
 
-  await delay(400);
+  await waitForOperationStatus(key, 'completed');
   assert.equal(server.operation(key)?.status, 'completed');
   const recovered = await stream.operation.recover({ timeoutMs: 1_000, pollIntervalMs: 10 });
   assert.equal(recovered.choices[0]?.message.content, 'abc');
