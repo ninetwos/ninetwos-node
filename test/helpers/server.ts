@@ -92,6 +92,8 @@ export type ChatBehavior =
       usage?: TestUsage;
       finishReason?: string;
       delayMs?: number;
+      /** Pause after this many chunks until releaseStream(key) is called. */
+      gateAfterChunks?: number;
     }
   | {
       kind: 'stream-interrupt';
@@ -197,6 +199,8 @@ export class TestServer {
   private readonly rateLimitAttempts = new Map<string, number>();
   private readonly heldResponses = new Map<string, ServerResponse>();
   private readonly releaseRequested = new Set<string>();
+  private readonly streamGates = new Map<string, { promise: Promise<void>; release: () => void }>();
+  private readonly releasedStreams = new Set<string>();
   private readonly server = createServer((req, res) => {
     void this.handle(req, res).catch((error) => {
       if (!res.headersSent) sendJson(res, 500, { error: { code: 'test_server_error', message: String(error) } });
@@ -220,6 +224,9 @@ export class TestServer {
     }
     for (const res of this.heldResponses.values()) res.destroy();
     this.heldResponses.clear();
+    for (const gate of this.streamGates.values()) gate.release();
+    this.streamGates.clear();
+    this.releasedStreams.clear();
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
   }
 
@@ -233,10 +240,19 @@ export class TestServer {
     this.rateLimitAttempts.clear();
     this.requests.length = 0;
     this.servingAvailable = true;
+    for (const gate of this.streamGates.values()) gate.release();
+    this.streamGates.clear();
+    this.releasedStreams.clear();
   }
 
   setBehavior(key: string, behavior: ChatBehavior): void {
     this.behaviors.set(key, behavior);
+  }
+
+  /** Release a stream paused by `gateAfterChunks`. Safe before the gate is reached. */
+  releaseStream(key: string): void {
+    this.releasedStreams.add(key);
+    this.streamGates.get(key)?.release();
   }
 
   /** Hold a request until the returned function is called. */
@@ -767,6 +783,20 @@ export class TestServer {
       });
       index += 1;
       if (behavior.kind === 'stream-interrupt' && index >= behavior.chunks.length) break;
+      if (behavior.kind === 'stream' && behavior.gateAfterChunks === index) {
+        if (!this.releasedStreams.delete(op.key)) {
+          let release!: () => void;
+          const promise = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          this.streamGates.set(op.key, { promise, release });
+          try {
+            await promise;
+          } finally {
+            this.streamGates.delete(op.key);
+          }
+        }
+      }
     }
     if (behavior.kind === 'stream-interrupt') {
       res.socket?.destroy();

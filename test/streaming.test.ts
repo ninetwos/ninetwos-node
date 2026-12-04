@@ -239,32 +239,49 @@ test('local stream abort is distinct from server execution and settlement', asyn
   server.setBehavior(key, {
     kind: 'stream',
     chunks: ['a', 'b', 'c'],
-    delayMs: 80,
+    gateAfterChunks: 1,
   });
-  const sdk = client();
-  const stream = await sdk.chat.completions.stream(request, { idempotencyKey: key });
-  const iterator = stream[Symbol.asyncIterator]();
-  const first = await iterator.next();
-  assert.equal(first.done, false);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    server.releaseStream(key);
+  };
 
-  await stream.abort('user cancelled locally');
-  const error = await (async () => {
-    try {
-      for (;;) {
-        const next = await iterator.next();
-        if (next.done) return null;
+  try {
+    const sdk = client();
+    const stream = await sdk.chat.completions.stream(request, { idempotencyKey: key });
+    const iterator = stream[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    assert.equal(first.done, false);
+    assert.equal(first.value?.type, 'chunk');
+    // The server is paused after the first chunk, so it cannot have settled.
+    assert.equal(server.operation(key)?.status, 'processing');
+
+    await stream.abort('user cancelled locally');
+    const error = await (async () => {
+      try {
+        for (;;) {
+          const next = await iterator.next();
+          if (next.done) return null;
+        }
+      } catch (reason) {
+        return reason;
       }
-    } catch (reason) {
-      return reason;
-    }
-  })();
-  assert.ok(error instanceof LocalAbortError, String(error));
-  assert.equal(error.serverMayHaveExecuted, true);
-  assert.equal(server.dispatchCount(key), 1);
+    })();
+    assert.ok(error instanceof LocalAbortError, String(error));
+    assert.equal(error.serverMayHaveExecuted, true);
+    assert.equal(server.dispatchCount(key), 1);
 
-  await waitForOperationStatus(key, 'completed');
-  assert.equal(server.operation(key)?.status, 'completed');
-  const recovered = await stream.operation.recover({ timeoutMs: 1_000, pollIntervalMs: 10 });
-  assert.equal(recovered.choices[0]?.message.content, 'abc');
-  assert.equal(server.dispatchCount(key), 1);
+    // Let the gated server finish; recovery must still observe one dispatch.
+    release();
+    await waitForOperationStatus(key, 'completed');
+    assert.equal(server.operation(key)?.status, 'completed');
+    const recovered = await stream.operation.recover({ timeoutMs: 1_000, pollIntervalMs: 10 });
+    assert.equal(recovered.choices[0]?.message.content, 'abc');
+    assert.equal(server.dispatchCount(key), 1);
+  } finally {
+    // Never leave the mock server gated, including on assertion failure.
+    release();
+  }
 });
