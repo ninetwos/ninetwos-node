@@ -5,7 +5,7 @@
  * from `src/generated`: DE-00A may replace the generated OpenAPI projection at
  * any time without changing billing-sensitive transport behaviour.
  *
- * Source of truth inspected: ninetwos/ninetwos-platform@a217bca27ff9e390c8ea3bb7d5e6676ece681e8a (de-00a/public-api-contract)
+ * Source of truth inspected: ninetwos/ninetwos-platform@4103ec16519fedafaad0cc4b12b09277c2a4e5a9 (de-00a/public-api-contract)
  */
 
 export type ChatRole = 'system' | 'user' | 'assistant';

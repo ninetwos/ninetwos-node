@@ -119,11 +119,36 @@ export function payloadDigest(canonicalPayload: string): string {
   return createHash('sha256').update(canonicalPayload, 'utf8').digest('hex');
 }
 
-function normalizeMessages(messages: ChatMessage[]): ChatMessage[] {
-  return messages.map((message) => ({
-    role: message.role,
-    content: message.content,
-  }));
+function invalid(code: string, message: string): never {
+  throw new InvalidRequestError(message, { code, status: 400 });
+}
+
+function validateMessages(value: unknown): ChatMessage[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 100) {
+    return invalid('invalid_messages', 'Supply between 1 and 100 messages.');
+  }
+  return value.map((entry, index) => {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      return invalid('invalid_messages', `Message ${index} must be an object.`);
+    }
+    const message = entry as Record<string, unknown>;
+    if (
+      typeof message.role !== 'string' ||
+      !['system', 'user', 'assistant'].includes(message.role)
+    ) {
+      return invalid(
+        'invalid_message_role',
+        `Message ${index}: role must be system, user or assistant.`,
+      );
+    }
+    if (typeof message.content !== 'string' || message.content.length > 32_768) {
+      return invalid(
+        'invalid_message_content',
+        `Message ${index}: content must be a string of at most 32768 characters.`,
+      );
+    }
+    return { role: message.role as ChatMessage['role'], content: message.content };
+  });
 }
 
 export interface CanonicalChatRequest {
@@ -143,23 +168,80 @@ export interface CanonicalChatRequest {
  * logical operation.
  */
 export function canonicalChatRequest(input: ChatCompletionRequest): CanonicalChatRequest {
-  const maxCompletionTokens = input.max_completion_tokens ?? input.max_tokens;
-  if (maxCompletionTokens === undefined) {
-    throw new TypeError('max_completion_tokens is required.');
+  // Structural validation mirrors the qualified contract. It runs before
+  // canonicalisation/replay identity so malformed input is never coerced.
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    return invalid('invalid_request', 'Request body must be a JSON object.');
+  }
+  const candidate = input as unknown as Record<string, unknown>;
+
+  if (typeof candidate.model !== 'string' || candidate.model.length === 0) {
+    return invalid('invalid_model', 'A caller-selected model is required.');
   }
 
-  const stream = input.stream === true;
-  const streamOptions = normalizeStreamOptions(input.stream_options);
+  const messages = validateMessages(candidate.messages);
+
+  const maxCompletionTokens = candidate.max_completion_tokens ?? candidate.max_tokens;
+  if (
+    typeof maxCompletionTokens !== 'number' ||
+    !Number.isInteger(maxCompletionTokens) ||
+    maxCompletionTokens < 1
+  ) {
+    return invalid(
+      'invalid_max_completion_tokens',
+      'max_completion_tokens must be an integer of at least 1.',
+    );
+  }
+
+  if (candidate.stream !== undefined && typeof candidate.stream !== 'boolean') {
+    return invalid('invalid_stream', 'stream must be a boolean.');
+  }
+  const stream = candidate.stream === true;
+
+  const temperature = candidate.temperature;
+  if (
+    temperature !== undefined &&
+    (typeof temperature !== 'number' ||
+      !Number.isFinite(temperature) ||
+      temperature < 0 ||
+      temperature > 2)
+  ) {
+    return invalid('invalid_temperature', 'temperature must be between 0 and 2.');
+  }
+  const topP = candidate.top_p;
+  if (
+    topP !== undefined &&
+    (typeof topP !== 'number' || !Number.isFinite(topP) || topP < 0 || topP > 1)
+  ) {
+    return invalid('invalid_top_p', 'top_p must be between 0 and 1.');
+  }
+  const stop = candidate.stop;
+  if (
+    stop !== undefined &&
+    (!Array.isArray(stop) || stop.length > 4 || !stop.every((entry) => typeof entry === 'string'))
+  ) {
+    return invalid('invalid_stop', 'stop must be an array of at most 4 strings.');
+  }
+  const reasoningEffort = candidate.reasoning_effort;
+  if (
+    reasoningEffort !== undefined &&
+    reasoningEffort !== 'low' &&
+    reasoningEffort !== 'xhigh'
+  ) {
+    return invalid('invalid_reasoning_effort', 'reasoning_effort must be low or xhigh.');
+  }
+
+  const streamOptions = normalizeStreamOptions(candidate.stream_options);
   const request: ChatCompletionRequest = {
-    model: input.model,
-    messages: normalizeMessages(input.messages),
+    model: candidate.model,
+    messages,
     max_completion_tokens: maxCompletionTokens,
     stream,
-    ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
-    ...(input.top_p !== undefined ? { top_p: input.top_p } : {}),
-    ...(input.stop !== undefined ? { stop: [...input.stop] } : {}),
-    ...(input.reasoning_effort !== undefined
-      ? { reasoning_effort: input.reasoning_effort }
+    ...(temperature !== undefined ? { temperature: temperature as number } : {}),
+    ...(topP !== undefined ? { top_p: topP as number } : {}),
+    ...(stop !== undefined ? { stop: [...(stop as string[])] } : {}),
+    ...(reasoningEffort !== undefined
+      ? { reasoning_effort: reasoningEffort as 'low' | 'xhigh' }
       : {}),
     // Preserve the caller's stream_options exactly; the server hashes it as
     // supplied. In particular, do not inject include_usage=true.

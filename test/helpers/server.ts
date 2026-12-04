@@ -106,6 +106,7 @@ interface StoredOperation {
   key: string;
   canonicalPayload: string;
   requestId: string;
+  credentialId: string;
   model: string;
   status: 'processing' | FinalState;
   response?: Record<string, unknown>;
@@ -189,6 +190,8 @@ function sendJson(
 export class TestServer {
   readonly requests: RecordedRequest[] = [];
   readonly behaviors = new Map<string, ChatBehavior>();
+  /** Simulates a model/serving outage; durable replay must still work. */
+  servingAvailable = true;
   private readonly operations = new Map<string, StoredOperation>();
   private readonly byRequestId = new Map<string, StoredOperation>();
   private readonly rateLimitAttempts = new Map<string, number>();
@@ -229,6 +232,7 @@ export class TestServer {
     this.behaviors.clear();
     this.rateLimitAttempts.clear();
     this.requests.length = 0;
+    this.servingAvailable = true;
   }
 
   setBehavior(key: string, behavior: ChatBehavior): void {
@@ -422,16 +426,125 @@ export class TestServer {
         });
         return;
       }
-      let body: Record<string, unknown>;
+      let parsed: unknown;
       try {
-        body = JSON.parse(raw) as Record<string, unknown>;
+        parsed = JSON.parse(raw);
       } catch {
         sendJson(res, 400, { error: { code: 'invalid_json', message: 'Invalid JSON body.' } });
         return;
       }
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        sendJson(res, 400, {
+          error: { code: 'invalid_request', message: 'Request body must be a JSON object.' },
+        });
+        return;
+      }
+      const body = parsed as Record<string, unknown>;
       if (typeof body.model !== 'string' || body.model.length === 0) {
         sendJson(res, 400, {
-          error: { code: 'invalid_model', message: 'A model is required.' },
+          error: { code: 'invalid_model', message: 'A caller-selected model is required.' },
+        });
+        return;
+      }
+      if (!Array.isArray(body.messages) || body.messages.length === 0 || body.messages.length > 100) {
+        sendJson(res, 400, {
+          error: { code: 'invalid_messages', message: 'Supply between 1 and 100 messages.' },
+        });
+        return;
+      }
+      const messages: Array<{ role: string; content: string }> = [];
+      for (const [index, value] of body.messages.entries()) {
+        if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+          sendJson(res, 400, {
+            error: { code: 'invalid_messages', message: `Message ${index} must be an object.` },
+          });
+          return;
+        }
+        const message = value as Record<string, unknown>;
+        if (
+          typeof message.role !== 'string' ||
+          !['system', 'user', 'assistant'].includes(message.role)
+        ) {
+          sendJson(res, 400, {
+            error: {
+              code: 'invalid_message_role',
+              message: `Message ${index}: role must be system, user or assistant.`,
+            },
+          });
+          return;
+        }
+        if (typeof message.content !== 'string' || message.content.length > 32_768) {
+          sendJson(res, 400, {
+            error: {
+              code: 'invalid_message_content',
+              message: `Message ${index}: content must be a string of at most 32768 characters.`,
+            },
+          });
+          return;
+        }
+        messages.push({ role: message.role, content: message.content });
+      }
+      const maxTokens = body.max_completion_tokens ?? body.max_tokens;
+      if (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens < 1) {
+        sendJson(res, 400, {
+          error: {
+            code: 'invalid_max_completion_tokens',
+            message: 'max_completion_tokens must be an integer of at least 1.',
+          },
+        });
+        return;
+      }
+      if (body.stream !== undefined && typeof body.stream !== 'boolean') {
+        sendJson(res, 400, {
+          error: { code: 'invalid_stream', message: 'stream must be a boolean.' },
+        });
+        return;
+      }
+      const stream = body.stream === true;
+      const temperature = body.temperature;
+      if (
+        temperature !== undefined &&
+        (typeof temperature !== 'number' ||
+          !Number.isFinite(temperature) ||
+          temperature < 0 ||
+          temperature > 2)
+      ) {
+        sendJson(res, 400, {
+          error: { code: 'invalid_temperature', message: 'temperature must be between 0 and 2.' },
+        });
+        return;
+      }
+      const topP = body.top_p;
+      if (
+        topP !== undefined &&
+        (typeof topP !== 'number' || !Number.isFinite(topP) || topP < 0 || topP > 1)
+      ) {
+        sendJson(res, 400, {
+          error: { code: 'invalid_top_p', message: 'top_p must be between 0 and 1.' },
+        });
+        return;
+      }
+      const stop = body.stop;
+      if (
+        stop !== undefined &&
+        (!Array.isArray(stop) || stop.length > 4 || !stop.every((entry) => typeof entry === 'string'))
+      ) {
+        sendJson(res, 400, {
+          error: { code: 'invalid_stop', message: 'stop must be an array of at most 4 strings.' },
+        });
+        return;
+      }
+      const reasoningEffort = body.reasoning_effort;
+      if (
+        reasoningEffort !== undefined &&
+        reasoningEffort !== 'low' &&
+        reasoningEffort !== 'xhigh'
+      ) {
+        sendJson(res, 400, {
+          error: {
+            code: 'invalid_reasoning_effort',
+            message: 'reasoning_effort must be low or xhigh.',
+          },
         });
         return;
       }
@@ -444,10 +557,35 @@ export class TestServer {
         });
         return;
       }
-      const canonical = canonicalize(body);
+      const canonical = canonicalize({
+        model: body.model,
+        messages,
+        max_completion_tokens: maxTokens,
+        stream,
+        ...(temperature !== undefined ? { temperature } : {}),
+        ...(topP !== undefined ? { top_p: topP } : {}),
+        ...(stop !== undefined ? { stop } : {}),
+        ...(reasoningEffort !== undefined ? { reasoning_effort: reasoningEffort } : {}),
+        ...(body.stream_options !== undefined ? { stream_options: body.stream_options } : {}),
+      });
+      const credential = String(req.headers.authorization ?? '');
       const existing = this.operations.get(key);
       if (existing) {
         existing.requestCount += 1;
+        if (existing.credentialId !== credential) {
+          sendJson(
+            res,
+            409,
+            {
+              error: {
+                code: 'idempotency_conflict',
+                message: 'This Idempotency-Key was already used by a different credential.',
+              },
+            },
+            { 'X-Request-Id': existing.requestId },
+          );
+          return;
+        }
         if (existing.canonicalPayload !== canonical) {
           sendJson(
             res,
@@ -489,6 +627,15 @@ export class TestServer {
         sendJson(res, behavior.status, behavior.body, behavior.headers);
         return;
       }
+      if (!this.servingAvailable && behavior.kind !== 'post-admission-error') {
+        sendJson(res, 503, {
+          error: {
+            code: 'model_unavailable',
+            message: 'The model is unavailable for new work; durable replay remains available.',
+          },
+        });
+        return;
+      }
       if (behavior.kind === 'rate-limit-then-normal') {
         const attempts = (this.rateLimitAttempts.get(key) ?? 0) + 1;
         this.rateLimitAttempts.set(key, attempts);
@@ -507,6 +654,7 @@ export class TestServer {
         key,
         canonicalPayload: canonical,
         requestId: randomUUID(),
+        credentialId: credential,
         model: typeof body.model === 'string' ? body.model : '',
         status: 'processing',
         content:

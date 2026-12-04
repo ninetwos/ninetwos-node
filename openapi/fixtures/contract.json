@@ -75,10 +75,16 @@
     "key_header": "Idempotency-Key",
     "uniqueness_scope": "organisation + project + idempotency key",
     "canonicalization": "validateRequest output; max_tokens is normalized to max_completion_tokens; unknown top-level fields are discarded; stream_options accepts only boolean include_usage",
+    "replay_identity": "lookup by organisation + project + idempotency key, then credential binding, then canonical_payload_digest; historical settled rows use metering-based input-digest reconstruction",
+    "replay_order": "strict JSON/auth -> structural validation -> durable replay -> lifecycle/serving dependencies only for new or resumable work",
+    "outage_replay": "completed replay works without endpoint resolution, health, tokenization, rate limiting or new charging for durably identified requests",
+    "streaming_replay": "a completed replay returns the stored JSON chat.completion even when the original request was streaming; SSE replay is not invented",
+    "historical_fallback": "rows lacking durable replay evidence fall back to the live path rather than guessing",
     "same_key_same_payload": "200 replay of the stored completion after settlement; 409 with X-Request-Id while in flight",
-    "same_key_different_payload": "409 idempotency_conflict; no dispatch occurs",
+    "same_key_different_payload": "409 idempotency_conflict before any GPU dependency; no dispatch occurs",
+    "same_key_different_credential": "409 idempotency_conflict before any GPU dependency; no replay, dispatch or charge",
     "reservation": "maximum input + max_completion_tokens charge reserved before dispatch; actual usage settled; remainder released",
-    "terminal_replay": "released/rejected executions return 409; retry requires a new Idempotency-Key"
+    "terminal_replay": "released/rejected executions return 409 terminal_outcome; retry requires a new Idempotency-Key"
   },
   "request_identification": {
     "response_header": "X-Request-Id",
@@ -103,6 +109,7 @@
     "alias": "max_tokens",
     "precedence": "max_completion_tokens ?? max_tokens; both absent/null is invalid; conflicting values are not rejected",
     "unknown_request_fields": "unknown top-level fields are ignored; unknown stream_options properties are rejected",
+    "strict_validation": "top-level JSON must be an object; message entries must be objects; stream must be boolean; all documented parameter types are validated before replay",
     "response_identity": "gateway execution UUID; backend chatcmpl ids are never exposed",
     "model_identity": "zuv-0.5 / Zuv 0.5; internal checkpoint and serving names are never exposed"
   }

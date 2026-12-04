@@ -53,6 +53,12 @@
       "description": "max_completion_tokens/max_tokens is missing or outside the dynamic cap."
     },
     {
+      "code": "invalid_stream",
+      "http": 400,
+      "retry": "no",
+      "description": "stream must be a boolean when present."
+    },
+    {
       "code": "invalid_temperature",
       "http": 400,
       "retry": "no",

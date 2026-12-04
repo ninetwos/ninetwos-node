@@ -12,11 +12,11 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const specRelative = 'openapi/platform-a217bca27ff9e390c8ea3bb7d5e6676ece681e8a.openapi.yaml';
+const specRelative = 'openapi/platform-4103ec16519fedafaad0cc4b12b09277c2a4e5a9.openapi.yaml';
 const specPath = join(root, specRelative);
 const outputPath = join(root, 'src/generated/platform-api.ts');
 const generatorVersion = '7.13.0';
-const platformCommit = 'a217bca27ff9e390c8ea3bb7d5e6676ece681e8a';
+const platformCommit = '4103ec16519fedafaad0cc4b12b09277c2a4e5a9';
 
 const spec = readFileSync(specPath);
 const specSha256 = createHash('sha256').update(spec).digest('hex');

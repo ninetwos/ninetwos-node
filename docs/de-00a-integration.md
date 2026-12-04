@@ -8,7 +8,7 @@ financial semantics.
 
 - Repository: `ninetwos/ninetwos-platform`
 - Branch: `de-00a/public-api-contract`
-- Commit: `a217bca27ff9e390c8ea3bb7d5e6676ece681e8a`
+- Commit: `4103ec16519fedafaad0cc4b12b09277c2a4e5a9`
 - Spec: `docs/api/openapi.yaml`
 - Fixtures: `docs/api/fixtures/*.json` (vendored under `openapi/fixtures/`)
 
@@ -17,7 +17,7 @@ financial semantics.
 | Path | Owner | Replacement rule |
 | --- | --- | --- |
 | `src/generated/platform-api.ts` | DE-00A | Replace wholesale. Do not hand-edit. |
-| `openapi/platform-a217bca….openapi.yaml` | DE-00A | Replace with the accepted spec; update `scripts/generate-types.mjs` source metadata. |
+| `openapi/platform-4103ec1….openapi.yaml` | DE-00A | Replace with the accepted spec; update `scripts/generate-types.mjs` source metadata. |
 | `openapi/fixtures/*.json` | DE-00A | Replace with the accepted contract fixtures; tests consume them. |
 | `src/generated/README.md` | DE-00A | Update provenance. |
 | `src/types/api.ts` | SDK (hand-qualified) | Keep as the transport contract; reconcile deliberately against generated schemas. |
@@ -30,7 +30,7 @@ financial semantics.
 npm run generate:types
 ```
 
-- Spec: `ninetwos/ninetwos-platform@a217bca27ff9e390c8ea3bb7d5e6676ece681e8a`
+- Spec: `ninetwos/ninetwos-platform@4103ec16519fedafaad0cc4b12b09277c2a4e5a9`
 - Generator: `openapi-typescript@7.13.0` (exact dev dependency)
 - Output: `src/generated/platform-api.ts` (committed for hermetic builds)
 - CI check: regenerate and fail if the committed output differs.
@@ -72,6 +72,13 @@ root, so replacing it cannot accidentally change the stable SDK surface.
   rejected with `400 invalid_stream_options`.
 - `stream_options` is preserved exactly as supplied. The SDK does not inject
   `include_usage` or any other field into caller identity.
+- Structural validation precedes replay: top-level JSON must be an object
+  (`invalid_request`), message entries must be objects (`invalid_messages`),
+  `stream` must be boolean (`invalid_stream`), and documented parameter types
+  are validated before any replay lookup. The SDK mirrors these checks locally
+  and never coerces `stream: "true"` or `stream: 123`.
+- Dynamic capability limits are enforced only for new/resumable work; a
+  previously accepted request remains replayable.
 
 ### Dynamic capabilities
 
@@ -92,8 +99,9 @@ root, so replacing it cannot accidentally change the stable SDK surface.
   The SDK exposes `code`, `details` and the catalogue `retryClass`.
 - Retry classes: `no`, `same_key`, `same_key_after_delay`, `new_key`,
   `poll_request`, `operator`.
-- `409 idempotency_conflict` means same key + different canonical payload. It
-  is never retried and never dispatches. It is distinct from
+- `409 idempotency_conflict` means same key + different canonical payload, or
+  the same key reused by a different credential in the project. It is never
+  retried and never dispatches/charges. It is distinct from
   `409 execution_in_progress` / `execution_already_processing`, which are
   recoverable same-key states.
 - `409 terminal_outcome` means a released/rejected execution; a new logical
@@ -125,6 +133,12 @@ root, so replacing it cannot accidentally change the stable SDK surface.
 - Recovery without an id retries the same key/payload: settled work replays,
   in-flight work returns an id, reserved work resumes, and terminal
   released/rejected work returns `terminal_outcome`.
+- Durable replay is resolved before endpoint resolution, health checks,
+  tokenization, rate limiting or new charging. A completed retry therefore
+  succeeds during a model/serving outage for requests with durable replay
+  evidence and creates no new financial or metering rows. Historical rows
+  without durable evidence fall back to the live path server-side; the SDK
+  does not need to distinguish them.
 
 ### Streaming and usage
 

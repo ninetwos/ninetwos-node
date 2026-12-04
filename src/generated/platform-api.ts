@@ -1,9 +1,9 @@
 /**
  * GENERATED FILE — DO NOT EDIT.
  *
- * Source: ninetwos/ninetwos-platform@a217bca27ff9e390c8ea3bb7d5e6676ece681e8a
- * Spec: openapi/platform-a217bca27ff9e390c8ea3bb7d5e6676ece681e8a.openapi.yaml
- * Spec SHA-256: b971f22687138cdd1421c3b6c074acd4675004d927d5b746982c24291e615b9e
+ * Source: ninetwos/ninetwos-platform@4103ec16519fedafaad0cc4b12b09277c2a4e5a9
+ * Spec: openapi/platform-4103ec16519fedafaad0cc4b12b09277c2a4e5a9.openapi.yaml
+ * Spec SHA-256: 4359ef82d181ec35e98cb08f2371871663a66d309ec078e83aee0a016d3c97f8
  * Generator: openapi-typescript@7.13.0
  *
  * Regenerate with: npm run generate:types
@@ -48,6 +48,7 @@ export interface paths {
         /**
          * Create a metered chat completion
          * @description OpenAI-compatible chat completion with prepaid financial reservation. The request is tokenized by the pinned serving tokenizer, reserved, dispatched, and settled from verified terminal usage. `Idempotency-Key` is required for every request, including retries and streaming.
+         *     Replay is resolved from durable identity before any serving dependency. A completed retry therefore succeeds during a model/serving outage for requests with durable replay evidence. A replay of a request originally made with `stream=true` returns the stored JSON `chat.completion`; SSE replay is not invented. Historical rows lacking durable replay evidence may still require the live path.
          *     Streaming responses are SSE. Each `data:` frame is a JSON `ChatCompletionChunk`, optionally a `UsageEvent` when `stream_options.include_usage=true`, followed by `data: [DONE]` only after settlement. There is no SSE error frame; failures surface as an HTTP error or a stream error/close and must be recovered through the idempotency key and request status.
          */
         post: operations["createChatCompletion"];
@@ -190,7 +191,7 @@ export interface components {
             /** @enum {string} */
             model: "zuv-0.5";
             messages: components["schemas"]["Message"][];
-            /** @description Canonical output cap. Required unless `max_tokens` is supplied. The upper bound is dynamic: it is resolved from the caller's capability profile (commercial default 4096; enterprise/government profiles may differ). It is not a fixed protocol constant. If both this and `max_tokens` are present, this value wins; a conflict is not rejected. A present non-null invalid value does not fall back to `max_tokens`. */
+            /** @description Canonical output cap. Required unless `max_tokens` is supplied. The upper bound is dynamic: it is resolved from the caller's capability profile (commercial default 4096; enterprise/government profiles may differ). It is not a fixed protocol constant. Dynamic limits are enforced for new/resumable work; replay uses structural validation so a previously accepted request remains replayable. If both this and `max_tokens` are present, this value wins; a conflict is not rejected. A present non-null invalid value does not fall back to `max_tokens`. */
             max_completion_tokens?: number;
             /** @description Compatibility alias for `max_completion_tokens`, accepted for OpenAI editor clients. Used only when `max_completion_tokens` is absent or null. Normalized to `max_completion_tokens` before idempotency hashing, so the two spellings are equivalent. */
             max_tokens?: number;
@@ -198,7 +199,7 @@ export interface components {
             top_p?: number;
             stop?: string[];
             /**
-             * @description Only the literal boolean `true` enables streaming.
+             * @description Only the literal boolean `true` enables streaming. Non-boolean values are rejected with `invalid_stream`; they are never coerced.
              * @default false
              */
             stream: boolean;
@@ -492,7 +493,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Chat completion, or an SSE stream when `stream=true`. Replays of a settled request return the stored JSON completion even if the original request was streaming. */
+            /** @description Chat completion, or an SSE stream when `stream=true`. Replays of a settled request return the stored JSON completion even if the original request was streaming. Completed replay is available during a model/serving outage for requests with durable replay evidence and creates no new financial or metering rows. */
             200: {
                 headers: {
                     /** @description Gateway execution id; use for recovery and support. */

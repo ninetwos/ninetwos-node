@@ -101,6 +101,56 @@ test('caller-selected model is sent unchanged and never replaced', async () => {
   assert.equal(result.model, 'caller-selected-model');
 });
 
+test('same key from a different credential is an idempotency conflict', async () => {
+  const key = 'cross-credential';
+  await client().chat.completions.create(baseRequest, { idempotencyKey: key });
+  const other = new NinetwosClient({
+    apiKey: 'ntw_other_credential',
+    baseUrl: server.origin,
+    retry: { maxRetries: 0 },
+    recovery: { mode: 'manual' },
+  });
+  await assert.rejects(
+    other.chat.completions.create(baseRequest, { idempotencyKey: key }),
+    (error: unknown) => {
+      assert.ok(error instanceof IdempotencyConflictError);
+      assert.equal(error.code, 'idempotency_conflict');
+      return true;
+    },
+  );
+  assert.equal(server.dispatchCount(key), 1);
+});
+
+test('mock server enforces structural validation with coded errors', async () => {
+  const post = (body: unknown) =>
+    fetch(`${server.origin}/v1/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${apiKey}`,
+        'idempotency-key': `raw-${Math.random().toString(36).slice(2)}`,
+      },
+      body: JSON.stringify(body),
+    });
+  const valid = {
+    model: 'zuv-0.5',
+    messages: [{ role: 'user', content: 'Hello' }],
+    max_completion_tokens: 4,
+  };
+  const cases: Array<[unknown, string]> = [
+    [[], 'invalid_request'],
+    [{ ...valid, messages: [null] }, 'invalid_messages'],
+    [{ ...valid, stream: 'true' }, 'invalid_stream'],
+    [{ ...valid, stream_options: { extra: true } }, 'invalid_stream_options'],
+  ];
+  for (const [body, code] of cases) {
+    const response = await post(body);
+    assert.equal(response.status, 400);
+    const payload = await response.json();
+    assert.equal(payload.error.code, code);
+  }
+});
+
 test('invalid idempotency keys are rejected before any network call', async () => {
   const sdk = client();
   const before = server.requests.length;

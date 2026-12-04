@@ -51,10 +51,17 @@ Rules:
    `capabilities.limits` (profile/serving/effective/recommended) and feature
    flags. Consumers must use those values rather than hardcoding context,
    output or reasoning limits.
-9. **Validation is strict.** Idempotency keys are 1–200 printable,
-   non-whitespace characters. `stream_options` accepts only a boolean
-   `include_usage`. The SDK validates both before network and preserves
-   `stream_options` exactly as supplied.
+9. **Validation is strict and precedes replay.** Idempotency keys are 1–200
+   printable, non-whitespace characters. Top-level JSON must be an object,
+   message entries must be objects, `stream` must be boolean (`invalid_stream`),
+   and documented parameter types are validated before replay. The SDK mirrors
+   these checks locally and never coerces invalid types.
+10. **Durable replay precedes serving dependencies.** Replay lookup uses
+    organisation + project + idempotency key, then credential binding, then
+    the durable canonical payload digest. Completed replay works during a
+    model/serving outage and creates no new financial/metering rows. A
+    different credential in the same project receives `idempotency_conflict`;
+    there is no cross-credential replay, dispatch or charge.
 
 ## Consumer guidance
 

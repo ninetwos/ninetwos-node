@@ -6,6 +6,7 @@ import {
   MissingUsageError,
   NinetwosClient,
   ReconciliationRequiredError,
+  ServiceUnavailableError,
   StreamInterruptedError,
 } from '../src/index.js';
 import { TestServer } from './helpers/server.js';
@@ -91,8 +92,9 @@ test('completed streaming replay is surfaced as JSON completion without redispat
   const firstCompletion = await first.finalCompletion();
   assert.equal(server.dispatchCount(key), 1);
 
-  // A separate client retries the same logical streaming operation. The
-  // server has settled it, so it replays a normal JSON chat completion.
+  // Durable replay is resolved before serving dependencies: the completed
+  // operation remains replayable during a model/serving outage.
+  server.servingAvailable = false;
   const replay = await client().chat.completions.stream(request, { idempotencyKey: key });
   assert.equal(replay.replayed, true);
   assert.equal(replay.replay?.transport, 'json');
@@ -114,6 +116,20 @@ test('completed streaming replay is surfaced as JSON completion without redispat
   assert.equal(await replay.text(), 'Hello replay');
   assert.equal(server.dispatchCount(key), 1);
   assert.equal(server.operation(key)?.requestCount, 2);
+
+  // New work is unavailable during the outage; it must not be dispatched.
+  await assert.rejects(
+    client().chat.completions.create(
+      { model: 'zuv-0.5', messages: [{ role: 'user', content: 'new work' }], max_completion_tokens: 4 },
+      { idempotencyKey: 'new-during-outage' },
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof ServiceUnavailableError);
+      assert.equal(error.code, 'model_unavailable');
+      return true;
+    },
+  );
+  assert.equal(server.dispatchCount('new-during-outage'), 0);
 });
 
 test('include_usage=false is preserved and does not fabricate usage', async () => {

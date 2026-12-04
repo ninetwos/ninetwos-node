@@ -96,6 +96,64 @@
       "implementation": "classifyAdmissionExecution"
     },
     {
+      "id": "completed-replay-during-serving-outage",
+      "description": "A settled request is retried while the model/serving endpoint is unavailable.",
+      "expected": {
+        "http": 200,
+        "body": "stored chat.completion JSON",
+        "x_request_id": "same execution id",
+        "serving_dependencies": "none (no endpoint resolution, health, tokenization, rate limit or reservation)",
+        "new_financial_or_metering_rows": false
+      },
+      "implementation": "lookupInferenceReplay verifies canonical_payload_digest before the serving path"
+    },
+    {
+      "id": "streaming-request-replay-is-json",
+      "description": "A completed request originally made with stream=true is retried.",
+      "expected": {
+        "http": 200,
+        "content_type": "application/json",
+        "body": "stored chat.completion (not an SSE stream)"
+      },
+      "implementation": "replay returns the stored completion; SSE replay is not invented"
+    },
+    {
+      "id": "historical-row-without-durable-digest",
+      "description": "A pre-migration settled row has no canonical_payload_digest.",
+      "expected": {
+        "with_metering_evidence": "reconstruct input digest and replay",
+        "without_required_evidence": "fall back to the live path; never guess"
+      },
+      "implementation": "classifyReplayRow uses inference_metering + admitted_max_output_tokens"
+    },
+    {
+      "id": "same-key-different-credential",
+      "description": "A second credential in the same project reuses the key and identical payload.",
+      "expected": {
+        "http": 409,
+        "code": "idempotency_conflict",
+        "dispatch": false,
+        "charge": false,
+        "serving_dependencies": "none"
+      },
+      "implementation": "lookup by organisation + project + idempotency key first, then reject credential_id mismatch before canonical payload comparison"
+    },
+    {
+      "id": "strict-validation-before-replay",
+      "description": "Malformed envelopes, message entries and parameter types.",
+      "expected": {
+        "http": 400,
+        "codes": [
+          "invalid_request",
+          "invalid_messages",
+          "invalid_stream",
+          "invalid_*"
+        ],
+        "never": "503 or silent coercion"
+      },
+      "implementation": "validateRequestStructure runs before replay lookup"
+    },
+    {
       "id": "terminal-release-retry",
       "description": "A definite pre-dispatch refusal released the reservation.",
       "expected": {

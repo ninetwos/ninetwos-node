@@ -162,6 +162,14 @@ Idempotency keys must be 1–200 printable, non-whitespace characters. The SDK
 rejects blank, whitespace and control-character keys locally with
 `idempotency_key_required` before any network call.
 
+Structural validation also happens before any network call: the request must
+be an object, messages must be valid objects, `stream` must be a boolean
+(`invalid_stream`, never coerced), and documented parameter types are checked.
+Durable replay is resolved before serving dependencies, so a completed retry
+works during a model/serving outage and creates no new financial or metering
+rows. Reusing a key from a different credential is an
+`idempotency_conflict`.
+
 - Same key + same payload: replays the stored result; no second dispatch.
 - Same key + different payload: `IdempotencyConflictError` **before** network.
 - Concurrent duplicates in one process coalesce; across processes the server

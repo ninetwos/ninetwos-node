@@ -3,7 +3,7 @@
 `platform-api.ts` is generated from the vendored OpenAPI document in
 `openapi/` by `npm run generate:types` (`scripts/generate-types.mjs`).
 
-- Source: `ninetwos/ninetwos-platform@a217bca27ff9e390c8ea3bb7d5e6676ece681e8a` (`de-00a/public-api-contract`)
+- Source: `ninetwos/ninetwos-platform@4103ec16519fedafaad0cc4b12b09277c2a4e5a9` (`de-00a/public-api-contract`)
 - Generator: `openapi-typescript@7.13.0` (pinned dev dependency)
 - The file is committed so builds are hermetic.
 

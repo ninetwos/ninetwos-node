@@ -25,7 +25,9 @@ info:
       is an unmodelled backend passthrough, not a stable gateway field.
     * Financial idempotency is keyed by `Idempotency-Key` and the canonical
       validated payload. Retry uncertain outcomes with the SAME key and
-      identical payload; never blind-restart with a new key.
+      identical payload; never blind-restart with a new key. Durable replay is
+      resolved before serving dependencies, so completed retries work during a
+      model/serving outage for requests with durable replay evidence.
     * Every public error uses one envelope:
       `{error:{code,message}}` with a stable machine-readable code. The error
       catalogue at `docs/api/fixtures/error-catalog.json` classifies retry
@@ -52,7 +54,9 @@ info:
       - Price is resolved and pinned at admission. Tariff rotation/revocation does not reprice admitted work.
       - "`/v1/models` includes `pricing` only when an active tariff exists; absence is not an error."
     idempotency:
-      - Canonicalization occurs after validation. `max_tokens` and `max_completion_tokens` normalize to the same field. Unknown top-level fields are ignored; unknown `stream_options` properties are rejected.
+      - Canonicalization occurs after structural validation. `max_tokens` and `max_completion_tokens` normalize to the same field. Unknown top-level fields are ignored; unknown `stream_options` properties are rejected.
+      - New rows persist a canonical payload digest. Historical settled rows may be verified from immutable metering evidence; rows without durable evidence fall back to the live path.
+      - Replay is resolved before endpoint resolution, health checks, tokenization, rate limiting or new charging. Completed replay returns the stored JSON completion even when the original request was streaming.
       - Retry the same key and identical canonical payload for all uncertain outcomes.
   x-deprecation-policy:
     status: Policy only; the server does not currently emit Deprecation or Sunset headers.
@@ -127,6 +131,13 @@ paths:
         dispatched, and settled from verified terminal usage. `Idempotency-Key`
         is required for every request, including retries and streaming.
 
+        Replay is resolved from durable identity before any serving dependency.
+        A completed retry therefore succeeds during a model/serving outage for
+        requests with durable replay evidence. A replay of a request originally
+        made with `stream=true` returns the stored JSON `chat.completion`; SSE
+        replay is not invented. Historical rows lacking durable replay evidence
+        may still require the live path.
+
         Streaming responses are SSE. Each `data:` frame is a JSON
         `ChatCompletionChunk`, optionally a `UsageEvent` when
         `stream_options.include_usage=true`, followed by `data: [DONE]` only
@@ -138,9 +149,14 @@ paths:
         required: true
         uniqueness_scope: organisation + project + idempotency key
         canonicalization: validateRequest output; unknown top-level fields discarded; stream_options accepts only boolean include_usage
+        replay_identity: lookup by organisation + project + idempotency key, then credential binding, then canonical_payload_digest; historical settled rows use metering-based input-digest reconstruction
+        replay_order: strict JSON/auth -> structural validation -> durable replay -> lifecycle/serving dependencies only for new or resumable work
+        outage_replay: completed replay works without endpoint resolution, health, tokenization, rate limiting or new charging
+        streaming_replay: stored JSON chat.completion, not an SSE replay
+        historical_fallback: rows without durable replay evidence use the live path
         replay: same canonical payload returns the stored completion after settlement
         in_flight: same canonical payload returns 409 with X-Request-Id
-        conflict: same key with a different canonical payload returns 409 idempotency_conflict and never dispatches
+        conflict: same key with a different canonical payload or a different credential returns 409 idempotency_conflict before any GPU dependency and never dispatches/charges
         financial: reserve maximum before dispatch; settle actual verified usage; release remainder
       security:
         - bearerAuth: []
@@ -168,7 +184,9 @@ paths:
           description: >-
             Chat completion, or an SSE stream when `stream=true`. Replays of a
             settled request return the stored JSON completion even if the
-            original request was streaming.
+            original request was streaming. Completed replay is available
+            during a model/serving outage for requests with durable replay
+            evidence and creates no new financial or metering rows.
           headers:
             X-Request-Id:
               description: Gateway execution id; use for recovery and support.
@@ -452,7 +470,9 @@ components:
             Canonical output cap. Required unless `max_tokens` is supplied.
             The upper bound is dynamic: it is resolved from the caller's
             capability profile (commercial default 4096; enterprise/government
-            profiles may differ). It is not a fixed protocol constant.
+            profiles may differ). It is not a fixed protocol constant. Dynamic
+            limits are enforced for new/resumable work; replay uses structural
+            validation so a previously accepted request remains replayable.
             If both this and `max_tokens` are present, this value wins; a
             conflict is not rejected. A present non-null invalid value does
             not fall back to `max_tokens`.
@@ -479,7 +499,9 @@ components:
         stream:
           type: boolean
           default: false
-          description: Only the literal boolean `true` enables streaming.
+          description: >-
+            Only the literal boolean `true` enables streaming. Non-boolean
+            values are rejected with `invalid_stream`; they are never coerced.
         stream_options:
           type: object
           properties:

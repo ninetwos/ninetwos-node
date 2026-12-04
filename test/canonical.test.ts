@@ -135,9 +135,63 @@ test('canonicalChatRequest preserves the caller-selected model and injects no fa
   assert.notEqual(selected.payloadDigest, other.payloadDigest);
 
   // Runtime callers that bypass the type system must not get a hidden model.
-  const withoutModel = canonicalChatRequest({
-    messages: [{ role: 'user', content: 'Hello' }],
+  assert.throws(
+    () =>
+      canonicalChatRequest({
+        messages: [{ role: 'user', content: 'Hello' }],
+        max_completion_tokens: 8,
+      } as Parameters<typeof canonicalChatRequest>[0]),
+    (error: unknown) => {
+      assert.equal((error as { code?: string }).code, 'invalid_model');
+      return true;
+    },
+  );
+});
+
+test('strict structural validation rejects malformed envelopes and stream types', () => {
+  const valid = {
+    model: 'caller-selected-model',
+    messages: [{ role: 'user' as const, content: 'Hello' }],
     max_completion_tokens: 8,
+  };
+  const cases: Array<[unknown, string]> = [
+    [null, 'invalid_request'],
+    [[], 'invalid_request'],
+    ['request', 'invalid_request'],
+    [{ ...valid, messages: [] }, 'invalid_messages'],
+    [{ ...valid, messages: [null] }, 'invalid_messages'],
+    [{ ...valid, messages: [[valid.messages[0]]] }, 'invalid_messages'],
+    [{ ...valid, messages: [{ role: 'tool', content: 'x' }] }, 'invalid_message_role'],
+    [{ ...valid, messages: [{ role: 'user', content: 3 }] }, 'invalid_message_content'],
+    [{ ...valid, stream: 'true' }, 'invalid_stream'],
+    [{ ...valid, stream: 123 }, 'invalid_stream'],
+    [{ ...valid, max_completion_tokens: undefined, max_tokens: undefined }, 'invalid_max_completion_tokens'],
+    [{ ...valid, max_completion_tokens: '8' }, 'invalid_max_completion_tokens'],
+    [{ ...valid, max_completion_tokens: 0 }, 'invalid_max_completion_tokens'],
+    [{ ...valid, temperature: 3 }, 'invalid_temperature'],
+    [{ ...valid, top_p: -1 }, 'invalid_top_p'],
+    [{ ...valid, stop: ['a', 'b', 'c', 'd', 'e'] }, 'invalid_stop'],
+    [{ ...valid, reasoning_effort: 'high' }, 'invalid_reasoning_effort'],
+  ];
+  for (const [input, code] of cases) {
+    assert.throws(
+      () => canonicalChatRequest(input as Parameters<typeof canonicalChatRequest>[0]),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, code);
+        return true;
+      },
+    );
+  }
+});
+
+test('canonicalisation ignores unknown top-level fields and does not cap dynamic limits', () => {
+  const canonical = canonicalChatRequest({
+    model: 'caller-selected-model',
+    messages: [{ role: 'user', content: 'Hello' }],
+    max_completion_tokens: 999_999,
+    unknown_field: 'ignored',
   } as Parameters<typeof canonicalChatRequest>[0]);
-  assert.equal('model' in JSON.parse(withoutModel.canonicalPayload), false);
+  const parsed = JSON.parse(canonical.canonicalPayload);
+  assert.equal('unknown_field' in parsed, false);
+  assert.equal(parsed.max_completion_tokens, 999_999);
 });

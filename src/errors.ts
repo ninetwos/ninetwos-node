@@ -381,6 +381,7 @@ const RETRY_CLASS_BY_CODE: Readonly<Record<string, RetryClass>> = {
   invalid_message_role: 'no',
   invalid_message_content: 'no',
   invalid_max_completion_tokens: 'no',
+  invalid_stream: 'no',
   invalid_temperature: 'no',
   invalid_top_p: 'no',
   invalid_stop: 'no',

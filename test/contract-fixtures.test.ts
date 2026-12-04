@@ -56,6 +56,9 @@ test('vendored DE-00A fixtures are the qualified contract version', () => {
 
 test('every catalogued error maps to a coded SDK error and retry class', () => {
   const catalog = fixture<ErrorCatalog>('error-catalog');
+  const codes = new Set(catalog.errors.map((entry) => entry.code));
+  assert.ok(codes.has('invalid_request'));
+  assert.ok(codes.has('invalid_stream'));
   for (const entry of catalog.errors) {
     const error = errorFromResponse({
       status: entry.http,
@@ -93,6 +96,11 @@ test('idempotency fixtures cover conflict, in-flight, alias and recovery cases',
     'concurrent-duplicate-race',
     'interrupted-stream-no-blind-restart',
     'recovery-without-server-request-id',
+    'completed-replay-during-serving-outage',
+    'streaming-request-replay-is-json',
+    'historical-row-without-durable-digest',
+    'same-key-different-credential',
+    'strict-validation-before-replay',
     'terminal-release-retry',
   ]) {
     assert.ok(ids.has(required), required);
