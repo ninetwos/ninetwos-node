@@ -81,7 +81,7 @@ class RequestAbortScope {
     if (ms === undefined || ms <= 0) return undefined;
     const timer = setTimeout(() => {
       this.state.timedOutPhase ??= phase;
-      this.controller.abort(new Error(`NINETWOS SDK ${phase} timeout`));
+      this.controller.abort(new Error(`NineTwo's SDK ${phase} timeout`));
     }, ms);
     this.timers.add(timer);
     return timer;
@@ -180,11 +180,11 @@ export class FetchTransport implements Transport {
     const loopback = ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(url.hostname);
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
       throw new TypeError(
-        'NINETWOS SDK requires HTTPS for non-loopback API origins to protect the API key.',
+        'NineTwo\'s SDK requires HTTPS for non-loopback API origins to protect the API key.',
       );
     }
     if (url.username || url.password) {
-      throw new TypeError('NINETWOS SDK baseUrl must not contain credentials.');
+      throw new TypeError('NineTwo\'s SDK baseUrl must not contain credentials.');
     }
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     this.apiKey = options.apiKey;

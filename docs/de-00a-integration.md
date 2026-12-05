@@ -1,13 +1,13 @@
-# DE-00A integration points
+# public contract integration points
 
-DE-00A is the qualified public API contract. The SDK's generated projection is
-isolated so it can be regenerated without changing hand-qualified transport or
+public contract is the verified public API contract. The SDK's generated projection is
+isolated so it can be regenerated without changing reviewed transport or
 financial semantics.
 
-## Qualified source
+## Verified source
 
-- Repository: `ninetwos/ninetwos-platform`
-- Branch: `de-00a/public-api-contract`
+- Repository: `ninetwos/ninetwos-docs`
+- Branch: `public-contract-v0.5.0`
 - Commit: `4103ec16519fedafaad0cc4b12b09277c2a4e5a9`
 - Spec: `docs/api/openapi.yaml`
 - Fixtures: `docs/api/fixtures/*.json` (vendored under `openapi/fixtures/`)
@@ -16,13 +16,13 @@ financial semantics.
 
 | Path | Owner | Replacement rule |
 | --- | --- | --- |
-| `src/generated/platform-api.ts` | DE-00A | Replace wholesale. Do not hand-edit. |
-| `openapi/platform-4103ec1….openapi.yaml` | DE-00A | Replace with the accepted spec; update `scripts/generate-types.mjs` source metadata. |
-| `openapi/fixtures/*.json` | DE-00A | Replace with the accepted contract fixtures; tests consume them. |
-| `src/generated/README.md` | DE-00A | Update provenance. |
-| `src/types/api.ts` | SDK (hand-qualified) | Keep as the transport contract; reconcile deliberately against generated schemas. |
-| `src/transport/**`, `src/idempotency/**` | SDK | Must not import generated types. Billing-sensitive behavior is hand-qualified. |
-| `src/streaming/**` | SDK | SSE/terminal/usage semantics are hand-qualified. |
+| `src/generated/platform-api.ts` | public contract | Replace wholesale. Do not hand-edit. |
+| `openapi/platform-4103ec1….openapi.yaml` | public contract | Replace with the accepted spec; update `scripts/generate-types.mjs` source metadata. |
+| `openapi/fixtures/*.json` | public contract | Replace with the accepted contract fixtures; tests consume them. |
+| `src/generated/README.md` | public contract | Update provenance. |
+| `src/types/api.ts` | SDK (reviewed) | Keep as the transport contract; reconcile deliberately against generated schemas. |
+| `src/transport/**`, `src/idempotency/**` | SDK | Must not import generated types. Billing-sensitive behavior is reviewed. |
+| `src/streaming/**` | SDK | SSE/terminal/usage semantics are reviewed. |
 
 ## Current generation
 
@@ -30,7 +30,7 @@ financial semantics.
 npm run generate:types
 ```
 
-- Spec: `ninetwos/ninetwos-platform@4103ec16519fedafaad0cc4b12b09277c2a4e5a9`
+- Spec: `ninetwos/ninetwos-docs@4103ec16519fedafaad0cc4b12b09277c2a4e5a9`
 - Generator: `openapi-typescript@7.13.0` (exact dev dependency)
 - Output: `src/generated/platform-api.ts` (committed for hermetic builds)
 - CI check: regenerate and fail if the committed output differs.
@@ -39,7 +39,7 @@ The generated projection is also available to consumers as the
 `@ninetwos-/sdk/generated` subpath. It is **not** re-exported from the package
 root, so replacing it cannot accidentally change the stable SDK surface.
 
-## Compatibility checklist for DE-00A
+## Compatibility checklist for public contract
 
 1. Replace `src/generated/platform-api.ts`, the vendored spec and fixtures.
 2. Update `scripts/generate-types.mjs` (`platformCommit`, spec filename) and
@@ -50,12 +50,12 @@ root, so replacing it cannot accidentally change the stable SDK surface.
 5. Compare generated schemas for `ChatCompletionRequest`, `ChatCompletion`,
    `ChatCompletionChunk`, `RequestState`, `UsageSummary`, `MeteringRecord`,
    `Model`, `ModelCapabilities` and `CodedError` against `src/types/api.ts`.
-   If the server contract changed, update the hand-qualified types deliberately
+   If the server contract changed, update the reviewed types deliberately
    and add compatibility tests.
 6. Keep transport behavior (idempotency, retry, recovery, usage authority)
    unchanged unless the server protocol itself changed.
 
-## Qualified contract facts the transport relies on
+## Verified contract facts the transport relies on
 
 ### Identity and canonicalization
 

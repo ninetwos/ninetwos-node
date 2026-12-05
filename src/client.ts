@@ -203,7 +203,7 @@ function isAmbiguousRecoverable(error: NinetwosError): boolean {
 }
 
 /**
- * Node.js 22+ client for the NINETWO's inference API.
+ * Node.js 22+ client for the NineTwo's inference API.
  *
  * All operations share the same transport, idempotency, retry and recovery
  * semantics. Customer API keys are sent only to the configured API origin and

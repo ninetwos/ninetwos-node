@@ -1,7 +1,7 @@
 {
   "name": "@ninetwos-/sdk",
   "version": "0.1.0",
-  "description": "Official Node.js 22+ TypeScript/JavaScript SDK for the NINETWO's Zuv inference API",
+  "description": "Official Node.js 22+ TypeScript/JavaScript SDK for the NineTwo's Zuv inference API",
   "license": "MIT",
   "contentPolicy": {
     "class": "dual-use"
@@ -63,5 +63,5 @@
   "bugs": {
     "url": "https://github.com/ninetwos/ninetwos-node/issues"
   },
-  "author": "NINETWO's"
+  "author": "NineTwo's"
 }

@@ -1,5 +1,5 @@
 /**
- * Hand-qualified public API contract for the NINETWO's inference API.
+ * Public API contract types for the NineTwo's inference API.
  *
  * These types are the transport boundary. They deliberately do not import
  * from `src/generated`: DE-00A may replace the generated OpenAPI projection at
