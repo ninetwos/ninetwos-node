@@ -47,7 +47,7 @@ type SseFixture = {
   events: Array<{ name: string; frame: string }>;
 };
 
-test('vendored DE-00A fixtures are the qualified contract version', () => {
+test('vendored public-contract fixtures are the qualified contract version', () => {
   assert.equal(fixture<ErrorCatalog>('error-catalog').schema_version, 'de-00a.v1');
   assert.equal(fixture<IdempotencyCases>('idempotency-cases').schema_version, 'de-00a.v1');
   assert.equal(fixture<ModelCapabilitiesFixture>('model-capabilities').schema_version, 'de-00a.v1');

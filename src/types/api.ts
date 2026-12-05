@@ -2,10 +2,10 @@
  * Public API contract types for the NineTwo's inference API.
  *
  * These types are the transport boundary. They deliberately do not import
- * from `src/generated`: DE-00A may replace the generated OpenAPI projection at
+ * from `src/generated`: the generated OpenAPI projection may be replaced at
  * any time without changing billing-sensitive transport behaviour.
  *
- * Source of truth inspected: ninetwos/ninetwos-platform@4103ec16519fedafaad0cc4b12b09277c2a4e5a9 (de-00a/public-api-contract)
+ * Vendored contract provenance is recorded in `src/generated/README.md`.
  */
 
 export type ChatRole = 'system' | 'user' | 'assistant';

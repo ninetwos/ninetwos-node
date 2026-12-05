@@ -1,16 +1,15 @@
-# public contract integration points
+# NineTwo's public contract integration
 
-public contract is the verified public API contract. The SDK's generated projection is
-isolated so it can be regenerated without changing reviewed transport or
-financial semantics.
+The SDK's generated projection is isolated so it can be regenerated without
+changing reviewed transport or financial semantics.
 
-## Verified source
+## Vendored source
 
-- Repository: `ninetwos/ninetwos-docs`
-- Branch: `public-contract-v0.5.0`
-- Commit: `4103ec16519fedafaad0cc4b12b09277c2a4e5a9`
-- Spec: `docs/api/openapi.yaml`
-- Fixtures: `docs/api/fixtures/*.json` (vendored under `openapi/fixtures/`)
+- Public contract release: [public-contract-v0.5.0](https://github.com/ninetwos/ninetwos-docs/releases/tag/public-contract-v0.5.0)
+- Vendored snapshot: `4103ec16519fedafaad0cc4b12b09277c2a4e5a9`
+- Spec: `openapi/platform-4103ec16519fedafaad0cc4b12b09277c2a4e5a9.openapi.yaml`
+- Spec SHA-256: `4359ef82d181ec35e98cb08f2371871663a66d309ec078e83aee0a016d3c97f8`
+- Fixtures: `openapi/fixtures/*.json`
 
 ## Replaceable surface
 
@@ -30,7 +29,7 @@ financial semantics.
 npm run generate:types
 ```
 
-- Spec: `ninetwos/ninetwos-docs@4103ec16519fedafaad0cc4b12b09277c2a4e5a9`
+- Source: the vendored public contract snapshot listed above
 - Generator: `openapi-typescript@7.13.0` (exact dev dependency)
 - Output: `src/generated/platform-api.ts` (committed for hermetic builds)
 - CI check: regenerate and fail if the committed output differs.
@@ -42,7 +41,7 @@ root, so replacing it cannot accidentally change the stable SDK surface.
 ## Compatibility checklist for public contract
 
 1. Replace `src/generated/platform-api.ts`, the vendored spec and fixtures.
-2. Update `scripts/generate-types.mjs` (`platformCommit`, spec filename) and
+2. Update `scripts/generate-types.mjs` (vendored snapshot metadata) and
    `src/generated/README.md`.
 3. Run `npm run generate:types` and commit the reproducible output.
 4. Run `npm run typecheck`, `npm test`, `npm run build`, `npm run test:built`,

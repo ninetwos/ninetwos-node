@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'de-01b/**']
+    branches: [main]
   pull_request:
 
 permissions:
@@ -47,4 +47,4 @@ jobs:
         run: npm run pack:test
 
       # Deliberately no publish step. npm publication is a separate,
-      # credentialed release process gated on DE-00A acceptance.
+      # credentialed release process.
