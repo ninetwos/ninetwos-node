@@ -1,6 +1,6 @@
 {
   "name": "@ninetwos-/sdk",
-  "version": "0.1.0-pre.0",
+  "version": "0.1.0",
   "description": "Official Node.js 22+ TypeScript/JavaScript SDK for the NINETWO's Zuv inference API",
   "license": "MIT",
   "contentPolicy": {

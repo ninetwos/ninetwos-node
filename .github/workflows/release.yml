@@ -3,16 +3,16 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Release tag to stage
+        description: Release tag to publish
         required: true
-        default: v0.1.0-pre.0+ninetwos.2
+        default: v0.1.0
 
 permissions:
   contents: read
   id-token: write
 
 jobs:
-  stage:
+  release:
     runs-on: ubuntu-latest
     environment: npm-release
     steps:
@@ -37,16 +37,16 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/release"
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --pattern 'ninetwos--sdk-0.1.0-pre.0.tgz' \
+            --pattern 'ninetwos--sdk-0.1.0.tgz' \
             --pattern 'SHA256SUMS.txt' \
             --dir "$RUNNER_TEMP/release"
           cd "$RUNNER_TEMP/release"
-          expected=$(awk '$2 ~ /ninetwos--sdk-0.1.0-pre.0[.]tgz$/ {print $1; exit}' SHA256SUMS.txt)
+          expected=$(awk '$2 ~ /ninetwos--sdk-0.1.0[.]tgz$/ {print $1; exit}' SHA256SUMS.txt)
           test -n "$expected"
-          echo "$expected  ninetwos--sdk-0.1.0-pre.0.tgz" | sha256sum -c -
-      - name: Verify dual-use declaration in the staged tarball
+          echo "$expected  ninetwos--sdk-0.1.0.tgz" | sha256sum -c -
+      - name: Verify dual-use declaration in the release tarball
         run: |
-          tar -xOf "$RUNNER_TEMP/release/ninetwos--sdk-0.1.0-pre.0.tgz" package/package.json | node -e 'let s=""; process.stdin.on("data", d => s += d).on("end", () => { const p = JSON.parse(s); if (p.name !== "@ninetwos-/sdk" || p.version !== "0.1.0-pre.0" || p.contentPolicy?.class !== "dual-use") process.exit(1); })'
-          tar -xOf "$RUNNER_TEMP/release/ninetwos--sdk-0.1.0-pre.0.tgz" package/DISCLOSURE | grep -q 'NINETWOS SDK dual-use disclosure'
-      - name: Stage exact release artifact with OIDC provenance
-        run: npm stage publish "$RUNNER_TEMP/release/ninetwos--sdk-0.1.0-pre.0.tgz" --provenance --access public --tag next
+          tar -xOf "$RUNNER_TEMP/release/ninetwos--sdk-0.1.0.tgz" package/package.json | node -e 'let s=""; process.stdin.on("data", d => s += d).on("end", () => { const p = JSON.parse(s); if (p.name !== "@ninetwos-/sdk" || p.version !== "0.1.0" || p.contentPolicy?.class !== "dual-use") process.exit(1); })'
+          tar -xOf "$RUNNER_TEMP/release/ninetwos--sdk-0.1.0.tgz" package/DISCLOSURE | grep -q 'NINETWOS SDK dual-use disclosure'
+      - name: Publish exact release artifact with OIDC provenance
+        run: npm stage publish "$RUNNER_TEMP/release/ninetwos--sdk-0.1.0.tgz" --provenance --access public --tag latest

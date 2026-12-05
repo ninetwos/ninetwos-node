@@ -48,7 +48,7 @@ test('built ESM artifact exposes the SDK and talks to a real HTTP server', async
       baseUrl: `http://127.0.0.1:${port}`,
       retry: { maxRetries: 0 },
     });
-    assert.equal(SDK_VERSION, '0.1.0-pre.0');
+    assert.equal(SDK_VERSION, '0.1.0');
     assert.equal(canonicalize({ b: 1, a: 2 }), '{"a":2,"b":1}');
     const models = await client.models.list();
     assert.equal(models.data[0].id, 'zuv-0.5');

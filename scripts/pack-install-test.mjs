@@ -27,7 +27,7 @@ try {
   const packOutput = run('npm', ['pack', '--json', '--pack-destination', temp]);
   const [pack] = JSON.parse(packOutput);
   assert.ok(pack.filename.endsWith('.tgz'));
-  assert.equal(pack.filename, 'ninetwos--sdk-0.1.0-pre.0.tgz');
+  assert.equal(pack.filename, 'ninetwos--sdk-0.1.0.tgz');
   const files = pack.files.map((file) => file.path);
   assert.ok(files.includes('dist/index.js'));
   assert.ok(files.includes('dist/index.d.ts'));
@@ -54,7 +54,7 @@ try {
   );
   assert.equal(installedPkg.type, 'module');
   assert.deepEqual(installedPkg.dependencies ?? {}, {});
-  assert.equal(installedPkg.version, '0.1.0-pre.0');
+  assert.equal(installedPkg.version, '0.1.0');
 
   const smoke = `
 import assert from 'node:assert/strict';
@@ -98,7 +98,7 @@ const server = createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const { port } = server.address();
 const client = new NinetwosClient({ apiKey: 'ntw_installed_smoke', baseUrl: 'http://127.0.0.1:' + port, retry: { maxRetries: 0 } });
-assert.equal(SDK_VERSION, '0.1.0-pre.0');
+assert.equal(SDK_VERSION, '0.1.0');
 assert.equal(typeof Ninetwos, 'function');
 const models = await client.models.list();
 assert.equal(models.data[0].id, 'zuv-0.5');

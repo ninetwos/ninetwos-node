@@ -2,12 +2,12 @@
 
 Official **Node.js 22+** TypeScript/JavaScript SDK for the NINETWO's Zuv inference API.
 
-> Pre-release: `0.1.0-pre.0`, published on the npm `next` dist-tag.
+> Production release: `0.1.0`.
 
 ## Install
 
 ```bash
-npm install @ninetwos-/sdk@next
+npm install @ninetwos-/sdk
 ```
 
 ## Design constraints
@@ -55,7 +55,7 @@ console.log(completion.usage); // server-authoritative
 
 `NINETWOS_API_KEY` and `NINETWOS_BASE_URL` are used when constructor options are
 omitted. The default origin is `https://api.ninetwos.com`; set the environment
-variable for staging/local deployments.
+variable for development or local deployments.
 
 `model` is required and caller-selected. The SDK never inserts or substitutes a
 model identity; it sends the caller's value unchanged and the server remains
