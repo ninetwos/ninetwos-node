@@ -2,9 +2,13 @@
 
 Official **Node.js 22+** TypeScript/JavaScript SDK for the NINETWO's Zuv inference API.
 
-> Pre-release: `0.1.0-pre.0`. This package is not published to npm from this
-> repository. Install it from a packed tarball or a git checkout until DE-00A
-> and release automation are accepted.
+> Pre-release: `0.1.0-pre.0`, published on the npm `next` dist-tag.
+
+## Install
+
+```bash
+npm install @ninetwos-/sdk@next
+```
 
 ## Design constraints
 
@@ -23,14 +27,6 @@ Official **Node.js 22+** TypeScript/JavaScript SDK for the NINETWO's Zuv inferen
 - **Node-only API keys.** The client refuses browser-like runtimes and non-HTTPS
   non-loopback origins. Keys are never included in errors, operation state or
   logs.
-
-## Install (pre-release)
-
-```bash
-npm run build
-npm pack
-npm install ./ninetwos--sdk-0.1.0-pre.0.tgz
-```
 
 ## Quick start
 

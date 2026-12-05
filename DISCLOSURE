@@ -1,0 +1,13 @@
+NINETWOS SDK dual-use disclosure
+
+This SDK is the client transport for NINETWOS inference and security-analysis
+APIs. Applications, the NINETWOS CLI, and the NINETWOS MCP server can use it to
+submit explicitly supplied artifacts for authorized vulnerability analysis,
+security review, configuration review, remediation review, and defensive log
+triage.
+
+These capabilities are intended for defensive security work on systems and
+artifacts that the user owns or is explicitly authorized to assess. The SDK
+does not autonomously scan systems, execute reviewed code, or access customer
+artifacts; it sends only caller-provided requests to the configured NINETWOS
+API origin.

@@ -33,6 +33,7 @@ try {
   assert.ok(files.includes('dist/index.d.ts'));
   assert.ok(files.includes('package.json'));
   assert.ok(files.includes('README.md'));
+  assert.ok(files.includes('DISCLOSURE'));
   assert.ok(files.includes('LICENSE'));
   assert.ok(!files.some((file) => file.startsWith('src/')), 'source must not be published');
   assert.ok(!files.some((file) => file.startsWith('test')), 'tests must not be published');
@@ -42,6 +43,8 @@ try {
   const tarball = join(temp, pack.filename);
   const tarListing = run('tar', ['-xOf', tarball, 'package/package.json']);
   assert.ok(!/ghp_[A-Za-z0-9]+/.test(tarListing), 'no GitHub token in package metadata');
+  const packedPkg = JSON.parse(tarListing);
+  assert.deepEqual(packedPkg.contentPolicy, { class: 'dual-use' });
 
   writeFileSync(join(installDir, 'package.json'), JSON.stringify({ name: 'sdk-consumer', private: true, type: 'module' }, null, 2));
   run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', tarball], installDir);
