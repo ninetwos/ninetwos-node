@@ -1,4 +1,4 @@
-# @ninetwos/sdk
+# @ninetwos-/sdk
 
 Official **Node.js 22+** TypeScript/JavaScript SDK for the NINETWO's Zuv inference API.
 
@@ -29,13 +29,13 @@ Official **Node.js 22+** TypeScript/JavaScript SDK for the NINETWO's Zuv inferen
 ```bash
 npm run build
 npm pack
-npm install ./ninetwos-sdk-0.1.0-pre.0.tgz
+npm install ./ninetwos--sdk-0.1.0-pre.0.tgz
 ```
 
 ## Quick start
 
 ```ts
-import { NinetwosClient } from '@ninetwos/sdk';
+import { NinetwosClient } from '@ninetwos-/sdk';
 
 const client = new NinetwosClient({
   apiKey: process.env.NINETWOS_API_KEY!,

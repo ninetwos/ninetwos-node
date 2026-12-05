@@ -128,7 +128,7 @@ function assertNodeRuntime(): void {
     typeof document === 'undefined';
   if (!isNode) {
     throw new Error(
-      '@ninetwos/sdk is a Node.js-only SDK. Refusing to run in a browser-like runtime so customer API keys are not exposed.',
+      '@ninetwos-/sdk is a Node.js-only SDK. Refusing to run in a browser-like runtime so customer API keys are not exposed.',
     );
   }
 }

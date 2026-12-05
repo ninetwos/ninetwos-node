@@ -36,7 +36,7 @@ npm run generate:types
 - CI check: regenerate and fail if the committed output differs.
 
 The generated projection is also available to consumers as the
-`@ninetwos/sdk/generated` subpath. It is **not** re-exported from the package
+`@ninetwos-/sdk/generated` subpath. It is **not** re-exported from the package
 root, so replacing it cannot accidentally change the stable SDK surface.
 
 ## Compatibility checklist for DE-00A

@@ -14,7 +14,7 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const temp = mkdtempSync(join(tmpdir(), 'ninetwos-sdk-pack-'));
+const temp = mkdtempSync(join(tmpdir(), 'ninetwos--sdk-pack-'));
 const installDir = join(temp, 'consumer');
 mkdirSync(installDir);
 
@@ -27,6 +27,7 @@ try {
   const packOutput = run('npm', ['pack', '--json', '--pack-destination', temp]);
   const [pack] = JSON.parse(packOutput);
   assert.ok(pack.filename.endsWith('.tgz'));
+  assert.equal(pack.filename, 'ninetwos--sdk-0.1.0-pre.0.tgz');
   const files = pack.files.map((file) => file.path);
   assert.ok(files.includes('dist/index.js'));
   assert.ok(files.includes('dist/index.d.ts'));
@@ -46,7 +47,7 @@ try {
   run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', tarball], installDir);
 
   const installedPkg = JSON.parse(
-    readFileSync(join(installDir, 'node_modules', '@ninetwos', 'sdk', 'package.json'), 'utf8'),
+    readFileSync(join(installDir, 'node_modules', '@ninetwos-', 'sdk', 'package.json'), 'utf8'),
   );
   assert.equal(installedPkg.type, 'module');
   assert.deepEqual(installedPkg.dependencies ?? {}, {});
@@ -55,7 +56,7 @@ try {
   const smoke = `
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { NinetwosClient, Ninetwos, SDK_VERSION } from '@ninetwos/sdk';
+import { NinetwosClient, Ninetwos, SDK_VERSION } from '@ninetwos-/sdk';
 
 const CAPS = {
             version: '1',
@@ -114,8 +115,8 @@ console.log('Installed ESM artifact smoke test passed.');
   process.stdout.write(output);
 
   const typeConsumer = `
-import { NinetwosClient, type ChatCompletion, type PendingOperation } from '@ninetwos/sdk';
-import type { components } from '@ninetwos/sdk/generated';
+import { NinetwosClient, type ChatCompletion, type PendingOperation } from '@ninetwos-/sdk';
+import type { components } from '@ninetwos-/sdk/generated';
 
 const client = new NinetwosClient({ apiKey: 'ntw_types', baseUrl: 'http://127.0.0.1:1' });
 const request: Parameters<typeof client.chat.completions.create>[0] = {
