@@ -1,0 +1,172 @@
+{
+  "schema_version": "de-00a.v1",
+  "cases": [
+    {
+      "id": "same-key-same-payload-settled",
+      "description": "Retry after a settled completion.",
+      "expected": {
+        "http": 200,
+        "body": "stored chat.completion",
+        "x_request_id": "same execution id",
+        "new_dispatch": false,
+        "new_financial_intent": false
+      },
+      "implementation": "completedInferenceReplay"
+    },
+    {
+      "id": "same-key-same-payload-in-flight",
+      "description": "Concurrent duplicate while the first request is executing.",
+      "expected": {
+        "http": 409,
+        "code": "execution_in_progress",
+        "x_request_id": "same execution id",
+        "new_dispatch": false
+      },
+      "implementation": "inProgressInferenceReplay / admitInference"
+    },
+    {
+      "id": "same-key-different-payload",
+      "description": "Same key with a different canonical payload must be a conflict.",
+      "expected_contract": {
+        "http": 409,
+        "code": "idempotency_conflict",
+        "new_dispatch": false
+      },
+      "actual_implementation": {
+        "http": 409,
+        "body": {
+          "error": {
+            "code": "idempotency_conflict",
+            "message": "This Idempotency-Key was already used with a different request payload."
+          }
+        },
+        "dispatch": false
+      },
+      "implementation": "reserve() throws CodedRequestError(409, idempotency_conflict) before execution/dispatch"
+    },
+    {
+      "id": "alias-normalization",
+      "description": "max_tokens and max_completion_tokens with the same value are the same canonical payload.",
+      "expected": {
+        "same_payload": true
+      },
+      "implementation": "validateRequest normalizes both to max_completion_tokens"
+    },
+    {
+      "id": "concurrent-duplicate-race",
+      "description": "Two first-flight requests with the same key before an execution exists.",
+      "expected": {
+        "requests": 1,
+        "reservations": 1,
+        "executions": 1,
+        "dispatches": 1,
+        "loser_http": "200 replay or 409 in-progress"
+      },
+      "implementation": "unique (organisation, project, idempotency key) + one execution per financial request"
+    },
+    {
+      "id": "response-replay-identity",
+      "description": "Replay uses gateway execution id and public model identity.",
+      "expected": {
+        "id": "gateway execution UUID",
+        "model": "zuv-0.5",
+        "object": "chat.completion"
+      },
+      "implementation": "chatCompletionBody"
+    },
+    {
+      "id": "interrupted-stream-no-blind-restart",
+      "description": "A stream that ends without finish_reason/[DONE] is not terminal.",
+      "expected": {
+        "blind_restart": false,
+        "state": "reconciliation_required",
+        "client_action": "retry same key or poll X-Request-Id"
+      },
+      "implementation": "requireTerminalMarker + recordInterruptedStream; [DONE] is emitted only after settlement"
+    },
+    {
+      "id": "recovery-without-server-request-id",
+      "description": "Client never received X-Request-Id (e.g. connection failed before response headers).",
+      "expected": {
+        "settled": "same-key retry returns 200 stored response",
+        "in_flight": "same-key retry returns 409 with X-Request-Id",
+        "pre_dispatch": "same-key retry resumes the reservation",
+        "terminal": "released/rejected returns 409; use a new key"
+      },
+      "implementation": "classifyAdmissionExecution"
+    },
+    {
+      "id": "completed-replay-during-serving-outage",
+      "description": "A settled request is retried while the model/serving endpoint is unavailable.",
+      "expected": {
+        "http": 200,
+        "body": "stored chat.completion JSON",
+        "x_request_id": "same execution id",
+        "serving_dependencies": "none (no endpoint resolution, health, tokenization, rate limit or reservation)",
+        "new_financial_or_metering_rows": false
+      },
+      "implementation": "lookupInferenceReplay verifies canonical_payload_digest before the serving path"
+    },
+    {
+      "id": "streaming-request-replay-is-json",
+      "description": "A completed request originally made with stream=true is retried.",
+      "expected": {
+        "http": 200,
+        "content_type": "application/json",
+        "body": "stored chat.completion (not an SSE stream)"
+      },
+      "implementation": "replay returns the stored completion; SSE replay is not invented"
+    },
+    {
+      "id": "historical-row-without-durable-digest",
+      "description": "A pre-migration settled row has no canonical_payload_digest.",
+      "expected": {
+        "with_metering_evidence": "reconstruct input digest and replay",
+        "without_required_evidence": "fall back to the live path; never guess"
+      },
+      "implementation": "classifyReplayRow uses inference_metering + admitted_max_output_tokens"
+    },
+    {
+      "id": "same-key-different-credential",
+      "description": "A second credential in the same project reuses the key and identical payload.",
+      "expected": {
+        "http": 409,
+        "code": "idempotency_conflict",
+        "dispatch": false,
+        "charge": false,
+        "serving_dependencies": "none"
+      },
+      "implementation": "lookup by organisation + project + idempotency key first, then reject credential_id mismatch before canonical payload comparison"
+    },
+    {
+      "id": "strict-validation-before-replay",
+      "description": "Malformed envelopes, message entries and parameter types.",
+      "expected": {
+        "http": 400,
+        "codes": [
+          "invalid_request",
+          "invalid_messages",
+          "invalid_stream",
+          "invalid_*"
+        ],
+        "never": "503 or silent coercion"
+      },
+      "implementation": "validateRequestStructure runs before replay lookup"
+    },
+    {
+      "id": "terminal-release-retry",
+      "description": "A definite pre-dispatch refusal released the reservation.",
+      "expected": {
+        "http": 409,
+        "body": {
+          "error": {
+            "code": "terminal_outcome",
+            "message": "This execution has reached a terminal outcome."
+          }
+        },
+        "new_key_required": true
+      },
+      "implementation": "admitInference terminal_conflict"
+    }
+  ]
+}

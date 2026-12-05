@@ -1,0 +1,153 @@
+# DE-00A integration points
+
+DE-00A is the qualified public API contract. The SDK's generated projection is
+isolated so it can be regenerated without changing hand-qualified transport or
+financial semantics.
+
+## Qualified source
+
+- Repository: `ninetwos/ninetwos-platform`
+- Branch: `de-00a/public-api-contract`
+- Commit: `4103ec16519fedafaad0cc4b12b09277c2a4e5a9`
+- Spec: `docs/api/openapi.yaml`
+- Fixtures: `docs/api/fixtures/*.json` (vendored under `openapi/fixtures/`)
+
+## Replaceable surface
+
+| Path | Owner | Replacement rule |
+| --- | --- | --- |
+| `src/generated/platform-api.ts` | DE-00A | Replace wholesale. Do not hand-edit. |
+| `openapi/platform-4103ec1….openapi.yaml` | DE-00A | Replace with the accepted spec; update `scripts/generate-types.mjs` source metadata. |
+| `openapi/fixtures/*.json` | DE-00A | Replace with the accepted contract fixtures; tests consume them. |
+| `src/generated/README.md` | DE-00A | Update provenance. |
+| `src/types/api.ts` | SDK (hand-qualified) | Keep as the transport contract; reconcile deliberately against generated schemas. |
+| `src/transport/**`, `src/idempotency/**` | SDK | Must not import generated types. Billing-sensitive behavior is hand-qualified. |
+| `src/streaming/**` | SDK | SSE/terminal/usage semantics are hand-qualified. |
+
+## Current generation
+
+```bash
+npm run generate:types
+```
+
+- Spec: `ninetwos/ninetwos-platform@4103ec16519fedafaad0cc4b12b09277c2a4e5a9`
+- Generator: `openapi-typescript@7.13.0` (exact dev dependency)
+- Output: `src/generated/platform-api.ts` (committed for hermetic builds)
+- CI check: regenerate and fail if the committed output differs.
+
+The generated projection is also available to consumers as the
+`@ninetwos/sdk/generated` subpath. It is **not** re-exported from the package
+root, so replacing it cannot accidentally change the stable SDK surface.
+
+## Compatibility checklist for DE-00A
+
+1. Replace `src/generated/platform-api.ts`, the vendored spec and fixtures.
+2. Update `scripts/generate-types.mjs` (`platformCommit`, spec filename) and
+   `src/generated/README.md`.
+3. Run `npm run generate:types` and commit the reproducible output.
+4. Run `npm run typecheck`, `npm test`, `npm run build`, `npm run test:built`,
+   `npm run verify:deps`, `npm run pack:test`.
+5. Compare generated schemas for `ChatCompletionRequest`, `ChatCompletion`,
+   `ChatCompletionChunk`, `RequestState`, `UsageSummary`, `MeteringRecord`,
+   `Model`, `ModelCapabilities` and `CodedError` against `src/types/api.ts`.
+   If the server contract changed, update the hand-qualified types deliberately
+   and add compatibility tests.
+6. Keep transport behavior (idempotency, retry, recovery, usage authority)
+   unchanged unless the server protocol itself changed.
+
+## Qualified contract facts the transport relies on
+
+### Identity and canonicalization
+
+- `model` is required and caller-selected. The SDK sends it unchanged and never
+  substitutes a model identity or default.
+- `POST /v1/chat/completions` requires `Idempotency-Key` with 1–200 printable,
+  non-whitespace characters. Blank/control/whitespace keys are rejected with
+  `400 idempotency_key_required`.
+- The server canonicalises the validated request; the SDK sends only validated
+  fields and normalises `max_tokens` to `max_completion_tokens`.
+- Unknown top-level fields are accepted and ignored by the server; the SDK
+  strips them from the canonical payload. `stream_options` accepts only a
+  boolean `include_usage`; unknown properties and non-boolean values are
+  rejected with `400 invalid_stream_options`.
+- `stream_options` is preserved exactly as supplied. The SDK does not inject
+  `include_usage` or any other field into caller identity.
+- Structural validation precedes replay: top-level JSON must be an object
+  (`invalid_request`), message entries must be objects (`invalid_messages`),
+  `stream` must be boolean (`invalid_stream`), and documented parameter types
+  are validated before any replay lookup. The SDK mirrors these checks locally
+  and never coerces `stream: "true"` or `stream: 123`.
+- Dynamic capability limits are enforced only for new/resumable work; a
+  previously accepted request remains replayable.
+
+### Dynamic capabilities
+
+- `GET /v1/models` is the availability authority and returns a versioned
+  `capabilities` projection (`version: '1'`).
+- `limits.context_window.{profile,serving,effective}` and
+  `limits.max_output_tokens.{profile,serving,effective,recommended}` are
+  dynamic values, not protocol constants. The SDK never hardcodes them.
+- `features.{streaming,cancellation,execution_lookup,tool_calls}` may be
+  `null`; `reasoning_effort` is not advertised as an authoritative flag.
+- The SDK exposes these values through `models.list()`, `models.retrieve(id)`,
+  `models.capabilities(id)` and the `effectiveContextWindow`,
+  `recommendedMaxOutputTokens` and `modelFeature` helpers.
+
+### Coded errors and retry classes
+
+- Every public error uses `{ "error": { "code", "message", "details?" } }`.
+  The SDK exposes `code`, `details` and the catalogue `retryClass`.
+- Retry classes: `no`, `same_key`, `same_key_after_delay`, `new_key`,
+  `poll_request`, `operator`.
+- `409 idempotency_conflict` means same key + different canonical payload, or
+  the same key reused by a different credential in the project. It is never
+  retried and never dispatches/charges. It is distinct from
+  `409 execution_in_progress` / `execution_already_processing`, which are
+  recoverable same-key states.
+- `409 terminal_outcome` means a released/rejected execution; a new logical
+  request requires a new key.
+- `429 rate_limit_exceeded` includes `Retry-After`; `429 concurrency_limit`
+  does not, but retains the reservation for a same-key retry.
+- `503 inference_unavailable` is a definite pre-dispatch refusal; the same key
+  becomes terminal. `503 inference_outcome_unknown` is ambiguous and must be
+  recovered with the same key.
+
+### Request identification and recovery
+
+- `X-Request-Id` is the gateway execution UUID. It appears on successful
+  responses, streaming headers, replays, and post-admission errors where an
+  execution exists, including in-progress/processing 409s, post-reservation
+  concurrency 429s and post-dispatch 503s.
+- The SDK copies `X-Request-Id` into `error.requestId` and the operation's
+  recovery state for every error response.
+- A completed same-key/same-payload replay returns the stored response with
+  `X-Request-Id`, even if the original request was streaming. For an
+  originally streaming request this replay is a normal JSON
+  `chat.completion` (`Content-Type: application/json`), not SSE. The SDK
+  detects it in the streaming path and exposes a completed replay with
+  `replayed=true`, replay metadata and a single `completion` event; it does
+  not re-execute or feed JSON to the SSE parser.
+- An unfinished same-key replay returns `409` with `X-Request-Id`.
+- `GET /v1/requests/{id}` returns public lifecycle status; `requires_review`
+  means the server has not finalized the outcome.
+- Recovery without an id retries the same key/payload: settled work replays,
+  in-flight work returns an id, reserved work resumes, and terminal
+  released/rejected work returns `terminal_outcome`.
+- Durable replay is resolved before endpoint resolution, health checks,
+  tokenization, rate limiting or new charging. A completed retry therefore
+  succeeds during a model/serving outage for requests with durable replay
+  evidence and creates no new financial or metering rows. Historical rows
+  without durable evidence fall back to the live path server-side; the SDK
+  does not need to distinguish them.
+
+### Streaming and usage
+
+- Streaming is SSE. `[DONE]` is emitted only after settlement; a stream ending
+  without `finish_reason`/`[DONE]` is interrupted, not completed.
+- `stream_options.include_usage=true` controls the client-visible
+  `{"usage":{...}}` frame. The gateway still settles from verified serving
+  usage when the frame is not requested. The SDK never fabricates usage.
+- `reasoning_content` is an unstable backend passthrough. It is typed for
+  consumers but is not accumulated into the SDK's final completion.
+- `GET /v1/usage` returns an authoritative `summary` for the same filters as
+  `data`.

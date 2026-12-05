@@ -1,0 +1,116 @@
+{
+  "schema_version": "de-00a.v1",
+  "canonical_origin": "https://api.ninetwos.com",
+  "error_envelope": "{ \"error\": { \"code\": \"stable_code\", \"message\": \"human-readable\" } }",
+  "authentication": {
+    "scheme": "Bearer",
+    "header": "Authorization",
+    "key_pattern": "^ntw_[a-zA-Z0-9_-]{43}$",
+    "scopes": [
+      "status:read",
+      "models:read",
+      "inference:chat"
+    ],
+    "note": "Keys are project-scoped and carry an explicit model allowlist. Operation scope and model entitlement are both required."
+  },
+  "endpoints": [
+    {
+      "path": "/api/v1/status",
+      "methods": [
+        "GET"
+      ],
+      "scope": "status:read",
+      "source": "app/api/v1/status/route.ts"
+    },
+    {
+      "path": "/v1/chat/completions",
+      "methods": [
+        "POST"
+      ],
+      "scope": "inference:chat",
+      "source": "app/v1/chat/completions/route.ts"
+    },
+    {
+      "path": "/v1/models",
+      "methods": [
+        "GET"
+      ],
+      "scope": "models:read",
+      "source": "app/v1/models/route.ts"
+    },
+    {
+      "path": "/v1/requests/{id}",
+      "methods": [
+        "GET"
+      ],
+      "scope": "inference:chat",
+      "source": "app/v1/requests/[id]/route.ts"
+    },
+    {
+      "path": "/v1/usage",
+      "methods": [
+        "GET"
+      ],
+      "scope": "inference:chat",
+      "source": "app/v1/usage/route.ts"
+    }
+  ],
+  "request_bounds": {
+    "max_body_bytes": 262144,
+    "max_messages": 100,
+    "max_message_content_characters": 32768,
+    "idempotency_key_max_length": 200,
+    "idempotency_key_pattern": "1–200 printable, non-whitespace characters (no control characters)",
+    "model": "zuv-0.5",
+    "max_completion_tokens": "dynamic: capabilities.limits.max_output_tokens.recommended from /v1/models",
+    "context_window": "dynamic: capabilities.limits.context_window.effective from /v1/models",
+    "reasoning_effort": [
+      "low",
+      "xhigh"
+    ],
+    "stream_options": "only include_usage (boolean); unknown properties rejected",
+    "capability_discovery": "GET /v1/models returns capabilities version 1"
+  },
+  "idempotency": {
+    "key_header": "Idempotency-Key",
+    "uniqueness_scope": "organisation + project + idempotency key",
+    "canonicalization": "validateRequest output; max_tokens is normalized to max_completion_tokens; unknown top-level fields are discarded; stream_options accepts only boolean include_usage",
+    "replay_identity": "lookup by organisation + project + idempotency key, then credential binding, then canonical_payload_digest; historical settled rows use metering-based input-digest reconstruction",
+    "replay_order": "strict JSON/auth -> structural validation -> durable replay -> lifecycle/serving dependencies only for new or resumable work",
+    "outage_replay": "completed replay works without endpoint resolution, health, tokenization, rate limiting or new charging for durably identified requests",
+    "streaming_replay": "a completed replay returns the stored JSON chat.completion even when the original request was streaming; SSE replay is not invented",
+    "historical_fallback": "rows lacking durable replay evidence fall back to the live path rather than guessing",
+    "same_key_same_payload": "200 replay of the stored completion after settlement; 409 with X-Request-Id while in flight",
+    "same_key_different_payload": "409 idempotency_conflict before any GPU dependency; no dispatch occurs",
+    "same_key_different_credential": "409 idempotency_conflict before any GPU dependency; no replay, dispatch or charge",
+    "reservation": "maximum input + max_completion_tokens charge reserved before dispatch; actual usage settled; remainder released",
+    "terminal_replay": "released/rejected executions return 409 terminal_outcome; retry requires a new Idempotency-Key"
+  },
+  "request_identification": {
+    "response_header": "X-Request-Id",
+    "format": "UUID (gateway execution id)",
+    "present_on": [
+      "200 non-streaming",
+      "200 streaming response headers",
+      "200 replay",
+      "409 execution_in_progress",
+      "409 execution_already_processing",
+      "429 concurrency_limit (post-reservation)",
+      "503 inference_unavailable",
+      "503 inference_outcome_unknown",
+      "other post-admission errors where an execution exists"
+    ],
+    "recovery_without_id": "Retry the same Idempotency-Key and identical canonical payload. A settled request replays; an in-flight request returns 409 with X-Request-Id; a pre-dispatch reservation resumes. Never generate a new key for an uncertain outcome.",
+    "lookup": "GET /v1/requests/{id}",
+    "gap": "No idempotency-key lookup endpoint by design; same-key/same-payload retry is the supported no-ID recovery path."
+  },
+  "compatibility": {
+    "canonical_parameter": "max_completion_tokens",
+    "alias": "max_tokens",
+    "precedence": "max_completion_tokens ?? max_tokens; both absent/null is invalid; conflicting values are not rejected",
+    "unknown_request_fields": "unknown top-level fields are ignored; unknown stream_options properties are rejected",
+    "strict_validation": "top-level JSON must be an object; message entries must be objects; stream must be boolean; all documented parameter types are validated before replay",
+    "response_identity": "gateway execution UUID; backend chatcmpl ids are never exposed",
+    "model_identity": "zuv-0.5 / Zuv 0.5; internal checkpoint and serving names are never exposed"
+  }
+}

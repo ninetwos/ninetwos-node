@@ -1,0 +1,836 @@
+openapi: 3.0.3
+info:
+  title: NINETWO'S Public API
+  version: 0.5.0
+  description: |
+    Public, OpenAI-compatible inference API for NINETWO'S Zuv 0.5.
+
+    Canonical origin: https://api.ninetwos.com
+
+    Authentication uses a project-scoped API key (`Authorization: Bearer ntw_…`).
+    Every operation requires the operation scope shown by `x-required-scope`.
+    Inference additionally requires an allowed model, organisation/project model
+    entitlements, an accepted model lifecycle, a funded prepaid wallet and a
+    confirmed reservation before any GPU dispatch.
+
+    Contract conventions:
+    * `max_completion_tokens` is the canonical output-token parameter.
+      `max_tokens` is a compatibility alias. See the parameter descriptions for
+      exact precedence, including conflicting values.
+    * Output/context limits are dynamic capability values, not protocol
+      constants. They are exposed through the versioned `capabilities` projection
+      on each model and enforced server-side from the caller's capability
+      profile. Do not hardcode 4096/8192/512 or model identity.
+    * `reasoning_effort` accepts only `low` and `xhigh`. `reasoning_content`
+      is an unmodelled backend passthrough, not a stable gateway field.
+    * Financial idempotency is keyed by `Idempotency-Key` and the canonical
+      validated payload. Retry uncertain outcomes with the SAME key and
+      identical payload; never blind-restart with a new key. Durable replay is
+      resolved before serving dependencies, so completed retries work during a
+      model/serving outage for requests with durable replay evidence.
+    * Every public error uses one envelope:
+      `{error:{code,message}}` with a stable machine-readable code. The error
+      catalogue at `docs/api/fixtures/error-catalog.json` classifies retry
+      behaviour.
+    * `X-Request-Id` is the gateway execution id and the recovery handle for
+      `GET /v1/requests/{id}`.
+
+    Private console, platform-administration, operator and internal routes are
+    deliberately excluded from this document. See `docs/api/specs/`.
+  x-compatibility-policy:
+    versioning: The URL major version (`/v1`) is the compatibility boundary.
+    additive_changes:
+      - New optional request fields, response fields, endpoints and scopes may be added without a major version.
+      - Clients must ignore unknown response fields and unknown SSE event fields.
+      - New models may appear in `/v1/models`; model availability may also be withdrawn through the lifecycle.
+    breaking_changes:
+      - Removing/renaming a field, changing a field type, narrowing an enum, or changing idempotency/replay semantics requires a new major version or an explicit migration window.
+      - The `max_tokens` alias will not be removed without a deprecation notice.
+    identity:
+      - Public model id is `zuv-0.5`; public name is `Zuv 0.5`.
+      - Response `id` is the gateway execution UUID, not a backend `chatcmpl-*` id.
+      - Internal checkpoint, tokenizer, serving endpoint and tariff revision identifiers are not part of the public identity contract.
+    pricing:
+      - Price is resolved and pinned at admission. Tariff rotation/revocation does not reprice admitted work.
+      - "`/v1/models` includes `pricing` only when an active tariff exists; absence is not an error."
+    idempotency:
+      - Canonicalization occurs after structural validation. `max_tokens` and `max_completion_tokens` normalize to the same field. Unknown top-level fields are ignored; unknown `stream_options` properties are rejected.
+      - New rows persist a canonical payload digest. Historical settled rows may be verified from immutable metering evidence; rows without durable evidence fall back to the live path.
+      - Replay is resolved before endpoint resolution, health checks, tokenization, rate limiting or new charging. Completed replay returns the stored JSON completion even when the original request was streaming.
+      - Retry the same key and identical canonical payload for all uncertain outcomes.
+  x-deprecation-policy:
+    status: Policy only; the server does not currently emit Deprecation or Sunset headers.
+    process:
+      - Announce deprecation in the public documentation and changelog with a replacement and migration guidance.
+      - Keep deprecated behaviour functional for a documented migration window before removal.
+      - Removal or incompatible semantic change requires a new major version.
+    current_deprecations: []
+  x-defect-register: docs/api/DEFECTS.md
+servers:
+  - url: https://api.ninetwos.com
+    description: Canonical public API origin
+x-capability-discovery:
+  status: implemented
+  version: '1'
+  summary: >-
+    GET /v1/models returns a versioned capability projection sourced from the
+    caller's capability profile and the active model release / serving endpoint
+    metadata. Limits are dynamic; clients must not hardcode 4096/8192/512.
+    `effective` and `recommended` are safe client-facing values (the minimum of
+    profile and serving when both are known). They do not change server-side
+    enforcement, which remains profile-based.
+  sources:
+    availability: public model registry + release activation + organisation/project entitlements + readiness
+    request_limits: server-side capability profile (max_context_tokens, max_output_tokens)
+    serving_features: active model release / serving endpoint metadata (streaming, cancellation, execution lookup, tool calls)
+    reasoning_budget: serving runtime environment; not client-controllable
+  client_contract:
+    - Treat the model list as authoritative for availability. An empty list means no publicly discoverable model.
+    - Use capabilities.limits.max_output_tokens.recommended as the client output cap.
+    - Use capabilities.limits.context_window.effective as the safe context window.
+    - Feature values may be null when no authoritative source exists. reasoning_effort is accepted by the protocol but is not advertised as an authoritative capability flag.
+    - Handle validation errors and finish_reason=length even when using the recommended cap.
+  defect: DE-00A-03 resolved
+paths:
+  /v1/models:
+    get:
+      operationId: listModels
+      summary: List publicly discoverable models
+      description: >-
+        Returns only models that completed deployment, availability,
+        organisation/project entitlement, public-discovery activation and
+        tokenizer readiness. The safe default is an empty list. Pricing is
+        included only when an active customer tariff exists.
+      x-required-scope: models:read
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Discoverable models (possibly empty)
+          headers:
+            Cache-Control:
+              schema: { type: string }
+              description: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/chat/completions:
+    post:
+      operationId: createChatCompletion
+      summary: Create a metered chat completion
+      description: >-
+        OpenAI-compatible chat completion with prepaid financial reservation.
+        The request is tokenized by the pinned serving tokenizer, reserved,
+        dispatched, and settled from verified terminal usage. `Idempotency-Key`
+        is required for every request, including retries and streaming.
+
+        Replay is resolved from durable identity before any serving dependency.
+        A completed retry therefore succeeds during a model/serving outage for
+        requests with durable replay evidence. A replay of a request originally
+        made with `stream=true` returns the stored JSON `chat.completion`; SSE
+        replay is not invented. Historical rows lacking durable replay evidence
+        may still require the live path.
+
+        Streaming responses are SSE. Each `data:` frame is a JSON
+        `ChatCompletionChunk`, optionally a `UsageEvent` when
+        `stream_options.include_usage=true`, followed by `data: [DONE]` only
+        after settlement. There is no SSE error frame; failures surface as an
+        HTTP error or a stream error/close and must be recovered through the
+        idempotency key and request status.
+      x-required-scope: inference:chat
+      x-idempotency:
+        required: true
+        uniqueness_scope: organisation + project + idempotency key
+        canonicalization: validateRequest output; unknown top-level fields discarded; stream_options accepts only boolean include_usage
+        replay_identity: lookup by organisation + project + idempotency key, then credential binding, then canonical_payload_digest; historical settled rows use metering-based input-digest reconstruction
+        replay_order: strict JSON/auth -> structural validation -> durable replay -> lifecycle/serving dependencies only for new or resumable work
+        outage_replay: completed replay works without endpoint resolution, health, tokenization, rate limiting or new charging
+        streaming_replay: stored JSON chat.completion, not an SSE replay
+        historical_fallback: rows without durable replay evidence use the live path
+        replay: same canonical payload returns the stored completion after settlement
+        in_flight: same canonical payload returns 409 with X-Request-Id
+        conflict: same key with a different canonical payload or a different credential returns 409 idempotency_conflict before any GPU dependency and never dispatches/charges
+        financial: reserve maximum before dispatch; settle actual verified usage; release remainder
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: >-
+            Non-empty, at most 200 printable, non-whitespace characters.
+            Unique per logical request within the project. Reuse the same key
+            and identical payload for every retry; use a new key only for a new
+            logical request or after a terminal released/rejected outcome.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatCompletionRequest'
+      responses:
+        '200':
+          description: >-
+            Chat completion, or an SSE stream when `stream=true`. Replays of a
+            settled request return the stored JSON completion even if the
+            original request was streaming. Completed replay is available
+            during a model/serving outage for requests with durable replay
+            evidence and creates no new financial or metering rows.
+          headers:
+            X-Request-Id:
+              description: Gateway execution id; use for recovery and support.
+              schema: { type: string, format: uuid }
+            Cache-Control:
+              schema: { type: string }
+              description: Both non-streaming and SSE responses use `private, no-store`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatCompletion'
+            text/event-stream:
+              schema:
+                type: string
+                description: 'SSE frames (`data: <json>\n\n`) ending in `data: [DONE]\n\n`.'
+              x-sse-event-schemas:
+                - ChatCompletionChunk
+                - UsageEvent
+                - '[DONE]'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: >-
+            `execution_in_progress` (retry the same key or poll X-Request-Id),
+            `execution_already_processing`, or `terminal_outcome` (use a new
+            key). In-progress/processing responses include X-Request-Id.
+          headers:
+            X-Request-Id:
+              schema: { type: string, format: uuid }
+              description: Present for execution_in_progress and execution_already_processing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/requests/{id}:
+    get:
+      operationId: getRequest
+      summary: Get customer-facing request state
+      description: >-
+        Returns the authorised state of an inference execution. The id is the
+        gateway execution id from `X-Request-Id` or the completion `id`.
+        Internal state-machine names are never exposed.
+      x-required-scope: inference:chat
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Gateway execution id.
+          schema:
+            type: string
+            pattern: '^[a-f0-9-]{36}$'
+      responses:
+        '200':
+          description: Request state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestState'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Request not found in this organisation/project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/usage:
+    get:
+      operationId: listUsage
+      summary: List metered inference usage and charge history
+      description: >-
+        Project-scoped immutable metering. `summary` is the authoritative
+        aggregate for the requested window and optional credential filter;
+        `data` contains the newest 100 records in that same window. Dates are
+        inclusive UTC calendar days.
+      x-required-scope: inference:chat
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: from
+          in: query
+          required: false
+          description: Inclusive UTC start date.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: false
+          description: Inclusive UTC end date. Must be on/after `from`.
+          schema: { type: string, format: date }
+        - name: key
+          in: query
+          required: false
+          description: Credential id filter; must belong to the authenticated project.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Usage records and authoritative aggregate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/status:
+    get:
+      operationId: getStatus
+      summary: Check API key/service status
+      description: >-
+        Metered diagnostic endpoint. It records an admission telemetry row and
+        does not imply inference, ledger or commercial readiness.
+      x-required-scope: status:read
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Service status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, status]
+                properties:
+                  service: { type: string, example: ninetwos-platform }
+                  status: { type: string, example: ok }
+        '401':
+          description: Missing or invalid API key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: 'ntw_<43 base64url characters>'
+      description: >-
+        Project API key. Format `ntw_` followed by 43 base64url characters.
+        Keys carry operation scopes and a model allowlist; they are not user
+        session tokens.
+  schemas:
+    ModelList:
+      type: object
+      required: [object, data]
+      properties:
+        object: { type: string, enum: [list] }
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Model'
+    Model:
+      type: object
+      required: [id, object, owned_by, capabilities]
+      properties:
+        id: { type: string, example: zuv-0.5 }
+        object: { type: string, enum: [model] }
+        owned_by: { type: string, example: NINETWO’s }
+        pricing:
+          $ref: '#/components/schemas/Pricing'
+        capabilities:
+          $ref: '#/components/schemas/ModelCapabilities'
+      additionalProperties: true
+    ModelCapabilities:
+      type: object
+      required: [version, limits, features]
+      properties:
+        version:
+          type: string
+          enum: ['1']
+          description: Capability projection schema version.
+        limits:
+          type: object
+          required: [context_window, max_output_tokens]
+          properties:
+            context_window:
+              type: object
+              required: [profile, serving, effective]
+              properties:
+                profile:
+                  type: integer
+                  nullable: true
+                  description: Capability-profile context window.
+                serving:
+                  type: integer
+                  nullable: true
+                  description: Serving/release context window.
+                effective:
+                  type: integer
+                  nullable: true
+                  description: Safe client context window; min(profile, serving) when both known.
+            max_output_tokens:
+              type: object
+              required: [profile, serving, effective, recommended]
+              properties:
+                profile:
+                  type: integer
+                  nullable: true
+                  description: Capability-profile output cap.
+                serving:
+                  type: integer
+                  nullable: true
+                  description: Serving/release output cap.
+                effective:
+                  type: integer
+                  nullable: true
+                  description: Safe effective cap; min(profile, serving) when both known.
+                recommended:
+                  type: integer
+                  nullable: true
+                  description: Recommended client cap; currently equal to effective.
+        features:
+          type: object
+          required: [streaming, cancellation, execution_lookup, tool_calls, reasoning_effort]
+          properties:
+            streaming: { type: boolean, nullable: true }
+            cancellation: { type: boolean, nullable: true }
+            execution_lookup: { type: boolean, nullable: true }
+            tool_calls: { type: boolean, nullable: true }
+            reasoning_effort:
+              type: string
+              nullable: true
+              enum: [null]
+              description: No authoritative reasoning capability flag; null means not advertised.
+    Pricing:
+      type: object
+      required: [currency, input_per_million_tokens, output_per_million_tokens]
+      properties:
+        currency: { type: string, enum: [USD] }
+        input_per_million_tokens: { type: string, example: '$1.25' }
+        output_per_million_tokens: { type: string, example: '$2.85' }
+      description: Exact decimal strings; cached and uncached input use the same rate.
+    ChatCompletionRequest:
+      type: object
+      required: [model, messages]
+      description: >-
+        Supply `max_completion_tokens` (canonical) or `max_tokens` (alias).
+        Unknown top-level fields are accepted and ignored for validation and idempotency; `stream_options` is hashed as supplied.
+      properties:
+        model:
+          type: string
+          enum: [zuv-0.5]
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Message'
+        max_completion_tokens:
+          type: integer
+          minimum: 1
+          x-ninetwos-limit-source: server-side capability profile (max_output_tokens)
+          description: >-
+            Canonical output cap. Required unless `max_tokens` is supplied.
+            The upper bound is dynamic: it is resolved from the caller's
+            capability profile (commercial default 4096; enterprise/government
+            profiles may differ). It is not a fixed protocol constant. Dynamic
+            limits are enforced for new/resumable work; replay uses structural
+            validation so a previously accepted request remains replayable.
+            If both this and `max_tokens` are present, this value wins; a
+            conflict is not rejected. A present non-null invalid value does
+            not fall back to `max_tokens`.
+        max_tokens:
+          type: integer
+          minimum: 1
+          description: >-
+            Compatibility alias for `max_completion_tokens`, accepted for
+            OpenAI editor clients. Used only when `max_completion_tokens` is
+            absent or null. Normalized to `max_completion_tokens` before
+            idempotency hashing, so the two spellings are equivalent.
+        temperature:
+          type: number
+          minimum: 0
+          maximum: 2
+        top_p:
+          type: number
+          minimum: 0
+          maximum: 1
+        stop:
+          type: array
+          maxItems: 4
+          items: { type: string }
+        stream:
+          type: boolean
+          default: false
+          description: >-
+            Only the literal boolean `true` enables streaming. Non-boolean
+            values are rejected with `invalid_stream`; they are never coerced.
+        stream_options:
+          type: object
+          properties:
+            include_usage:
+              type: boolean
+              default: false
+              description: >-
+                When true, an SSE `UsageEvent` frame is emitted before
+                `[DONE]`. The gateway always obtains usage from serving for
+                settlement; this flag controls client-visible forwarding.
+          additionalProperties: false
+          description: >-
+            Only `include_usage` is supported. Unknown properties and
+            non-boolean `include_usage` values are rejected with
+            `invalid_stream_options`.
+        reasoning_effort:
+          type: string
+          enum: [low, xhigh]
+          description: >-
+            Optional model-native reasoning level. Passed to the serving chat
+            template and dispatch when supplied. Other values are rejected.
+            It is part of the canonical idempotency payload. The serving
+            runtime may apply an independent reasoning budget; no separate
+            reasoning-token accounting is exposed.
+      anyOf:
+        - required: [max_completion_tokens]
+        - required: [max_tokens]
+      additionalProperties: true
+    Message:
+      type: object
+      required: [role, content]
+      properties:
+        role:
+          type: string
+          enum: [system, user, assistant]
+        content:
+          type: string
+          maxLength: 32768
+      additionalProperties: true
+    ChatCompletion:
+      type: object
+      required: [id, object, created, model, choices, usage]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Gateway execution id.
+        object:
+          type: string
+          enum: [chat.completion]
+        created:
+          type: integer
+          description: Unix seconds.
+        model:
+          type: string
+          enum: [zuv-0.5]
+        choices:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatChoice'
+        usage:
+          $ref: '#/components/schemas/Usage'
+    ChatChoice:
+      type: object
+      properties:
+        index: { type: integer }
+        message:
+          $ref: '#/components/schemas/AssistantMessage'
+        finish_reason:
+          type: string
+          enum: [stop, length, cancelled, error]
+          description: >-
+            `length` means the output cap or serving limit stopped generation;
+            `cancelled` means generation stopped after cancellation.
+    AssistantMessage:
+      type: object
+      properties:
+        role:
+          type: string
+          enum: [assistant]
+        content:
+          type: string
+          nullable: true
+          description: Final answer text; may be empty when the backend emits reasoning separately.
+        reasoning_content:
+          type: string
+          x-stability: unstable
+          description: >-
+            Unstable, unmodelled backend passthrough. It appears only if the serving
+            backend emits it. It is not generated, validated, separately
+            metered, or guaranteed by the gateway. Streaming chunks may carry
+            it in `delta.reasoning_content`, but gateway-generated stream
+            replays do not include it. Non-streaming responses/replays may
+            preserve it when the backend returned it.
+      additionalProperties: true
+    ChatCompletionChunk:
+      type: object
+      description: SSE data frame. Unknown backend fields may be present.
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Gateway execution id.
+        object:
+          type: string
+          enum: [chat.completion.chunk]
+        created:
+          type: integer
+        model:
+          type: string
+          enum: [zuv-0.5]
+        choices:
+          type: array
+          items:
+            type: object
+            properties:
+              index: { type: integer }
+              delta:
+                type: object
+                properties:
+                  role: { type: string }
+                  content: { type: string }
+                  reasoning_content:
+                    type: string
+                    x-stability: unstable
+                    description: Unstable, unmodelled backend passthrough; not included in stored stream replay.
+                additionalProperties: true
+              finish_reason:
+                type: string
+                nullable: true
+        usage:
+          $ref: '#/components/schemas/Usage'
+      additionalProperties: true
+    UsageEvent:
+      type: object
+      required: [usage]
+      description: >-
+        Emitted as `data: {"usage":{...}}`. The gateway sends this frame only
+        when `stream_options.include_usage=true`; `[DONE]` follows after
+        settlement.
+      properties:
+        usage:
+          $ref: '#/components/schemas/Usage'
+    Usage:
+      type: object
+      required: [prompt_tokens, completion_tokens, total_tokens]
+      properties:
+        prompt_tokens: { type: integer, minimum: 0 }
+        completion_tokens: { type: integer, minimum: 0 }
+        total_tokens: { type: integer, minimum: 0 }
+    RequestState:
+      type: object
+      required: [id, status, status_detail, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [queued, processing, completed, failed, cancelled, requires_review]
+        status_detail:
+          type: string
+          description: Customer-facing explanation; internal state names are not exposed.
+        input_tokens:
+          type: integer
+          nullable: true
+        output_tokens:
+          type: integer
+          nullable: true
+        finish_reason:
+          type: string
+          nullable: true
+        dispatched_at:
+          type: string
+          format: date-time
+          nullable: true
+        first_token_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    UsageList:
+      type: object
+      required: [object, summary, data]
+      properties:
+        object: { type: string, enum: [list] }
+        summary:
+          $ref: '#/components/schemas/UsageSummary'
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/MeteringRecord'
+    UsageSummary:
+      type: object
+      required:
+        [requests, input_tokens, output_tokens, measured, errors, completed, cancelled, infrastructure_failures]
+      properties:
+        requests: { type: integer }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        measured: { type: integer }
+        errors:
+          type: integer
+          description: Non-completed metering outcomes (cancelled + infrastructure failure).
+        completed: { type: integer }
+        cancelled: { type: integer }
+        infrastructure_failures: { type: integer }
+    MeteringRecord:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        execution_id: { type: string, format: uuid }
+        model:
+          type: object
+          properties:
+            id: { type: string, example: zuv-0.5 }
+            name: { type: string, example: Zuv 0.5 }
+        usage:
+          type: object
+          properties:
+            input_tokens: { type: integer }
+            output_tokens: { type: integer }
+            total_tokens: { type: integer }
+        finish_reason: { type: string }
+        outcome:
+          type: string
+          enum: [completed, cancelled, infrastructure_failure]
+        price:
+          allOf:
+            - $ref: '#/components/schemas/Pricing'
+          nullable: true
+        evidence:
+          type: object
+          description: Support/reconciliation detail; not the primary customer price or model name.
+          properties:
+            digest: { type: string }
+            model_revision: { type: string }
+            tokenizer_revision: { type: string }
+            price_revision: { type: string }
+        created_at: { type: string, format: date-time }
+    Error:
+      $ref: '#/components/schemas/CodedError'
+    CodedError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details:
+              type: object
+              additionalProperties: true
+  responses:
+    BadRequest:
+      description: >-
+        Invalid request. Coded examples: `invalid_json`, `invalid_id`,
+        `invalid_date`, `invalid_key_filter`, `context_window_exceeded`,
+        `idempotency_key_required`, `invalid_max_completion_tokens`,
+        `invalid_stream_options`, and other coded validation failures.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Missing, malformed, expired or revoked API key.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: >-
+        Scope, entitlement, capability or project access denied
+        (`scope_denied`, `model_not_authorized`, `capability_denied`,
+        `organization_unavailable`, `project_unavailable`,
+        `personal_owner_access_removed`, `access_denied`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PaymentRequired:
+      description: Prepaid balance cannot cover the maximum reservation (`insufficient_funds`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PayloadTooLarge:
+      description: Request body exceeds 256 KiB (`payload_too_large`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: >-
+        `rate_limit_exceeded` (honour `Retry-After`) or `concurrency_limit`
+        (no Retry-After; retry the same key with backoff). A concurrency-limit
+        response leaves the durable reservation available for retry.
+      headers:
+        Retry-After:
+          schema: { type: integer, minimum: 0 }
+          description: Seconds until the per-key minute window resets; present for rate_limit_exceeded only.
+        X-Request-Id:
+          schema: { type: string, format: uuid }
+          description: Present for post-reservation concurrency_limit responses.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ServiceUnavailable:
+      description: >-
+        Model/serving/tokenizer unavailable, revision mismatch, unknown
+        post-dispatch outcome, or an unmapped internal failure. Retry
+        classification is in the error catalogue. For
+        `inference_outcome_unknown`, retry the SAME key to recover
+        `X-Request-Id`, then poll request status; do not create a new key.
+        Post-admission failures include X-Request-Id whenever an execution was
+        established.
+      headers:
+        X-Request-Id:
+          schema: { type: string, format: uuid }
+          description: Present when the error is associated with an existing execution.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

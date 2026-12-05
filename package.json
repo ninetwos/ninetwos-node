@@ -1,0 +1,51 @@
+{
+  "name": "@ninetwos/sdk",
+  "version": "0.1.0-pre.0",
+  "description": "Official Node.js 22+ TypeScript/JavaScript SDK for the NINETWO's Zuv inference API",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "node": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./generated": {
+      "types": "./dist/generated/platform-api.d.ts",
+      "default": "./dist/generated/platform-api.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "generate:types": "node scripts/generate-types.mjs",
+    "test": "node --import tsx --test test/*.test.ts",
+    "test:built": "node --test test-built/*.test.mjs",
+    "verify:deps": "node scripts/verify-dependencies.mjs",
+    "pack:test": "node scripts/pack-install-test.mjs",
+    "ci": "npm run typecheck && npm test && npm run build && npm run test:built && npm run verify:deps && npm run pack:test"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "openapi-typescript": "7.13.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}
