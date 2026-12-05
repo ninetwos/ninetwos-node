@@ -370,8 +370,8 @@ export class TestServer {
       }));
       const summary = {
         requests: data.length,
-        input_tokens: data.reduce((sum, row) => sum + row.usage.prompt_tokens, 0),
-        output_tokens: data.reduce((sum, row) => sum + row.usage.completion_tokens, 0),
+        input_tokens: data.reduce((sum, row) => sum + ((row.usage as { input_tokens?: number }).input_tokens ?? 0), 0),
+        output_tokens: data.reduce((sum, row) => sum + ((row.usage as { output_tokens?: number }).output_tokens ?? 0), 0),
         measured: data.length,
         errors: 0,
         completed: data.length,

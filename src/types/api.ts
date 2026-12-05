@@ -186,6 +186,13 @@ export interface UsagePrice {
   output_per_million_tokens: string;
 }
 
+export interface MeteringUsage {
+  /** Public metering uses input/output naming; chat completions use prompt/completion. */
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+}
+
 export interface MeteringRecord {
   id: string;
   execution_id: string;
@@ -193,7 +200,7 @@ export interface MeteringRecord {
     id: string;
     name: string;
   };
-  usage: TokenUsage;
+  usage: MeteringUsage;
   finish_reason: string;
   outcome: 'completed' | 'cancelled' | 'infrastructure_failure';
   price: UsagePrice | null;

@@ -99,6 +99,7 @@ export type {
   RequestLifecycleStatus,
   RequestState,
   UsagePrice,
+  MeteringUsage,
   MeteringRecord,
   UsageSummary,
   UsageList,
