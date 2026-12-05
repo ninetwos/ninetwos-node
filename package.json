@@ -29,7 +29,7 @@
     "README.md",
     "DISCLOSURE",
     "docs/transport-boundaries.md",
-    "docs/de-00a-integration.md",
+    "docs/contract-integration.md",
     "LICENSE"
   ],
   "sideEffects": false,

@@ -246,7 +246,7 @@ npm run generate:types
 
 See [docs/transport-boundaries.md](docs/transport-boundaries.md) for the shared
 CLI/MCP/CI transport contract and
-[docs/de-00a-integration.md](docs/de-00a-integration.md) for contract
+[docs/contract-integration.md](docs/contract-integration.md) for contract
 integration notes.
 
 ## Support and security

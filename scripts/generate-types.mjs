@@ -16,7 +16,7 @@ const specRelative = 'openapi/platform-4103ec16519fedafaad0cc4b12b09277c2a4e5a9.
 const specPath = join(root, specRelative);
 const outputPath = join(root, 'src/generated/platform-api.ts');
 const generatorVersion = '7.13.0';
-const platformCommit = '4103ec16519fedafaad0cc4b12b09277c2a4e5a9';
+const vendoredSnapshot = '4103ec16519fedafaad0cc4b12b09277c2a4e5a9';
 
 const spec = readFileSync(specPath);
 const specSha256 = createHash('sha256').update(spec).digest('hex');
@@ -33,13 +33,15 @@ const body = readFileSync(outputPath, 'utf8');
 const header = `/**
  * GENERATED FILE — DO NOT EDIT.
  *
- * Source: ninetwos/ninetwos-platform@${platformCommit}
+ * Source: NineTwo's public API contract snapshot
+ * Public release: https://github.com/ninetwos/ninetwos-docs/releases/tag/public-contract-v0.5.0
+ * Vendored snapshot: ${vendoredSnapshot}
  * Spec: ${specRelative}
  * Spec SHA-256: ${specSha256}
  * Generator: openapi-typescript@${generatorVersion}
  *
  * Regenerate with: npm run generate:types
- * DE-00A may replace this file; transport code must not depend on it.
+ * Transport code must not depend on this replaceable projection.
  */
 
 `;

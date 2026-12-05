@@ -1,13 +1,15 @@
 /**
  * GENERATED FILE — DO NOT EDIT.
  *
- * Source: ninetwos/ninetwos-platform@4103ec16519fedafaad0cc4b12b09277c2a4e5a9
+ * Source: NineTwo's public API contract snapshot
+ * Public release: https://github.com/ninetwos/ninetwos-docs/releases/tag/public-contract-v0.5.0
+ * Vendored snapshot: 4103ec16519fedafaad0cc4b12b09277c2a4e5a9
  * Spec: openapi/platform-4103ec16519fedafaad0cc4b12b09277c2a4e5a9.openapi.yaml
  * Spec SHA-256: 4359ef82d181ec35e98cb08f2371871663a66d309ec078e83aee0a016d3c97f8
  * Generator: openapi-typescript@7.13.0
  *
  * Regenerate with: npm run generate:types
- * DE-00A may replace this file; transport code must not depend on it.
+ * Transport code must not depend on this replaceable projection.
  */
 
 /**
