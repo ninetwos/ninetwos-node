@@ -1,6 +1,6 @@
 # Shared transport boundaries (SDK → CLI / MCP / CI)
 
-The SDK is intended to underpin the NINETWO's CLI, MCP server and CI automation.
+The SDK is intended to underpin the NineTwo's CLI, MCP server and CI automation.
 Those consumers must share the same transport semantics rather than
 reimplementing them. This document defines the boundary.
 
@@ -16,7 +16,7 @@ NinetwosClient (resources: models, chat, requests, usage, operations)
 Transport interface (src/transport/transport.ts)
       │  FetchTransport: native fetch, timeouts, safe retries, errors
       ▼
-NINETWO's API origin (HTTPS)
+NineTwo's API origin (HTTPS)
 ```
 
 Rules:

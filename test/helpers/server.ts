@@ -329,7 +329,7 @@ export class TestServer {
           {
             id: 'zuv-0.5',
             object: 'model',
-            owned_by: "NINETWO's",
+            owned_by: "NineTwo's",
             capabilities: COMMERCIAL_CAPABILITIES,
             pricing: {
               currency: 'USD',

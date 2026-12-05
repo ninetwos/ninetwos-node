@@ -73,7 +73,7 @@ const CAPS = {
 const server = createServer((req, res) => {
   if (req.url === '/v1/models') {
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ object: 'list', data: [{ id: 'zuv-0.5', object: 'model', owned_by: "NINETWO's", capabilities: CAPS }] }));
+    res.end(JSON.stringify({ object: 'list', data: [{ id: 'zuv-0.5', object: 'model', owned_by: "NineTwo's", capabilities: CAPS }] }));
     return;
   }
   if (req.url === '/v1/chat/completions' && req.method === 'POST') {

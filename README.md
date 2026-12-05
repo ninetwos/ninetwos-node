@@ -1,32 +1,26 @@
-# @ninetwos-/sdk
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ninetwos/ninetwos-docs/main/public/media/ninetwos-white.svg">
+    <img alt="NineTwo's" src="https://raw.githubusercontent.com/ninetwos/ninetwos-docs/main/public/media/ninetwos-black.svg" width="220">
+  </picture>
+</p>
 
-Official **Node.js 22+** TypeScript/JavaScript SDK for the NINETWO's Zuv inference API.
+# NineTwo's TypeScript SDK
 
-> Production release: `0.1.0`.
+The official TypeScript/JavaScript SDK for Zuv. Package: `@ninetwos-/sdk`.
 
-## Install
+[![npm](https://img.shields.io/npm/v/@ninetwos-/sdk?label=npm)](https://www.npmjs.com/package/@ninetwos-/sdk) [![Node](https://img.shields.io/badge/node-22%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/) [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+[Documentation](https://docs.ninetwos.com) · [Console](https://console.ninetwos.com) · [API reference](https://docs.ninetwos.com/docs/api-reference) · [Releases](https://github.com/ninetwos/ninetwos-node/releases)
+
+## Installation
 
 ```bash
 npm install @ninetwos-/sdk
 ```
 
-## Design constraints
-
-- **ESM only.** Node 22+ is the supported runtime; CLI, MCP and CI consumers all
-  run on Node. A CommonJS build is intentionally not emitted: it would add a
-  dual-package hazard without a current consumer. Add one only when a concrete
-  consumer requires it.
-- **Native `fetch` with explicit transport control.** No generated client and no
-  runtime dependencies. Connection handling, timeouts, retries and recovery are
-  hand-qualified.
-- **Server-authoritative money and usage.** The SDK never computes charges,
-  token usage or settlement outcomes. It returns the server's `usage` and
-  request state unchanged.
-- **Dynamic capabilities.** Context/output limits and feature flags come from
-  the versioned `GET /v1/models` projection; no protocol limit is hardcoded.
-- **Node-only API keys.** The client refuses browser-like runtimes and non-HTTPS
-  non-loopback origins. Keys are never included in errors, operation state or
-  logs.
+Node.js 22 or newer is required. The package is ESM-only and has zero runtime
+dependencies.
 
 ## Quick start
 
@@ -35,43 +29,52 @@ import { NinetwosClient } from '@ninetwos-/sdk';
 
 const client = new NinetwosClient({
   apiKey: process.env.NINETWOS_API_KEY!,
-  baseUrl: process.env.NINETWOS_BASE_URL!, // canonical API origin
 });
 
-const models = await client.models.list();
-
+const model = await client.models.retrieve('zuv-0.5');
 const completion = await client.chat.completions.create(
   {
-    model: 'zuv-0.5',
+    model: model.id,
     messages: [{ role: 'user', content: 'Hello' }],
-    max_completion_tokens: 100,
+    max_completion_tokens:
+      model.capabilities.limits.max_output_tokens.recommended ?? 128,
   },
   { idempotencyKey: 'order-123-attempt-1' },
 );
 
 console.log(completion.choices[0]?.message.content);
-console.log(completion.usage); // server-authoritative
+console.log(completion.usage);
 ```
 
-`NINETWOS_API_KEY` and `NINETWOS_BASE_URL` are used when constructor options are
-omitted. The default origin is `https://api.ninetwos.com`; set the environment
-variable for development or local deployments.
+`NINETWOS_API_KEY` and `NINETWOS_BASE_URL` are read from the environment when
+constructor options are omitted. The default origin is
+`https://api.ninetwos.com`. `model` is required and caller-selected; the SDK
+never substitutes a model identity.
 
-`model` is required and caller-selected. The SDK never inserts or substitutes a
-model identity; it sends the caller's value unchanged and the server remains
-authoritative for the models it accepts.
+## Design principles
+
+- **ESM only.** Node 22+ is the supported runtime; a CommonJS build is not
+  emitted.
+- **Native `fetch` with explicit transport control.** No generated client and no
+  runtime dependencies.
+- **Server-authoritative money and usage.** The SDK never computes charges,
+  token usage, or settlement outcomes.
+- **Dynamic capabilities.** Context/output limits and feature flags come from
+  the versioned `GET /v1/models` projection.
+- **Node-only API keys.** The client refuses browser-like runtimes and
+  non-HTTPS non-loopback origins. Keys are never included in errors, operation
+  state, or logs.
 
 ## API
 
 | Method | Description |
 | --- | --- |
-| `client.models.list()` | Models that completed public discovery for the key, including dynamic capabilities. |
+| `client.models.list()` | Models available to the key, including dynamic capabilities. |
 | `client.models.retrieve(id)` | Find a discoverable model and its capabilities. |
-| `client.models.capabilities(id)` | Versioned capability projection (limits + feature flags). |
-| `client.chat.completions.create(request, options?)` | Non-streaming chat completion (or streaming when `stream: true`). |
+| `client.chat.completions.create(request, options?)` | Non-streaming or streaming chat completion. |
 | `client.chat.completions.stream(request, options?)` | Streaming chat completion. |
 | `client.chat.completions.operation(request, options?)` | Create/reuse one logical operation identity. |
-| `client.chat.completions.replay(operation)` | Replay the same key + canonical payload. |
+| `client.chat.completions.replay(operation)` | Replay the same key and canonical payload. |
 | `client.requests.retrieve(id)` | Server-authoritative request lifecycle state. |
 | `client.usage.list({ from, to, key })` | Metered usage and authoritative summary. |
 | `client.operations.get/list/restore` | Inspect or restore recovery state. |
@@ -243,9 +246,16 @@ npm run generate:types
 
 See [docs/transport-boundaries.md](docs/transport-boundaries.md) for the shared
 CLI/MCP/CI transport contract and
-[docs/de-00a-integration.md](docs/de-00a-integration.md) for generated-type
-replacement points.
+[docs/de-00a-integration.md](docs/de-00a-integration.md) for contract
+integration notes.
+
+## Support and security
+
+- [Documentation](https://docs.ninetwos.com)
+- [Security policy](SECURITY.md)
+- [Contributing](CONTRIBUTING.md)
+- [Support](SUPPORT.md)
 
 ## License
 
-MIT
+MIT © NineTwo's. See [LICENSE](LICENSE).
