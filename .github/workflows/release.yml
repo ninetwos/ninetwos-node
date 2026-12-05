@@ -20,7 +20,7 @@ jobs:
         run: |
           test "$GITHUB_REF_TYPE" = "tag"
           test "$GITHUB_REF_NAME" = "${{ inputs.ref }}"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
       - uses: actions/setup-node@v4
