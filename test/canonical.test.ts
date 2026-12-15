@@ -171,7 +171,8 @@ test('strict structural validation rejects malformed envelopes and stream types'
     [{ ...valid, temperature: 3 }, 'invalid_temperature'],
     [{ ...valid, top_p: -1 }, 'invalid_top_p'],
     [{ ...valid, stop: ['a', 'b', 'c', 'd', 'e'] }, 'invalid_stop'],
-    [{ ...valid, reasoning_effort: 'high' }, 'invalid_reasoning_effort'],
+    [{ ...valid, reasoning_effort: 'minimal' }, 'invalid_reasoning_effort'],
+    [{ ...valid, context_profile: 'Invalid Profile' }, 'invalid_context_profile'],
   ];
   for (const [input, code] of cases) {
     assert.throws(
@@ -194,4 +195,22 @@ test('canonicalisation ignores unknown top-level fields and does not cap dynamic
   const parsed = JSON.parse(canonical.canonicalPayload);
   assert.equal('unknown_field' in parsed, false);
   assert.equal(parsed.max_completion_tokens, 999_999);
+});
+
+test('one model identity carries independent context and reasoning settings', () => {
+  for (const contextProfile of ['standard', 'extended']) {
+    for (const reasoningEffort of ['low', 'medium', 'high'] as const) {
+      const canonical = canonicalChatRequest({
+        model: 'zuv-1',
+        context_profile: contextProfile,
+        reasoning_effort: reasoningEffort,
+        messages: [{ role: 'user', content: 'Hello' }],
+        max_completion_tokens: 256,
+      });
+      const parsed = JSON.parse(canonical.canonicalPayload);
+      assert.equal(parsed.model, 'zuv-1');
+      assert.equal(parsed.context_profile, contextProfile);
+      assert.equal(parsed.reasoning_effort, reasoningEffort);
+    }
+  }
 });

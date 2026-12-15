@@ -3,9 +3,9 @@
  *
  * Source: NineTwo's public API contract snapshot
  * Public release: https://github.com/ninetwos/ninetwos-docs/releases/tag/public-contract-v0.5.0
- * Vendored snapshot: d80dc35-de2-01-model-agnostic
- * Spec: openapi/platform-4103ec16519fedafaad0cc4b12b09277c2a4e5a9.openapi.yaml
- * Spec SHA-256: 89bf4b9d68f978c81481c02c141761babcc2837b0cf6f4976383d2496ca1c6b4
+ * Vendored snapshot: de2-01-model-agnostic
+ * Spec: openapi/platform-de2-01.openapi.yaml
+ * Spec SHA-256: 47f775cd8c15fba2be470a40e28950de12af4fd5bc491c3127861d70443be13b
  * Generator: openapi-typescript@7.13.0
  *
  * Regenerate with: npm run generate:types
@@ -161,6 +161,9 @@ export interface components {
             owned_by: string;
             pricing?: components["schemas"]["Pricing"];
             capabilities: components["schemas"]["ModelCapabilities"];
+            context_profiles?: components["schemas"]["ModelContextProfile"][];
+            /** @description Model-supported reasoning modes; Zuv 1 is low/medium/high. */
+            reasoning_efforts?: ("low" | "medium" | "high" | "xhigh")[];
         } & {
             [key: string]: unknown;
         };
@@ -202,6 +205,19 @@ export interface components {
                 reasoning_effort: null;
             };
         };
+        ModelContextProfile: {
+            /** @example standard */
+            id: string;
+            /** @example Standard (256K) */
+            display_name: string;
+            /** @example 262144 */
+            context_window: number;
+            /** @example 16384 */
+            max_output_tokens: number;
+            default: boolean;
+            /** @enum {string} */
+            qualification: "unqualified" | "qualified" | "retired";
+        };
         /** @description Exact decimal strings; cached and uncached input use the same rate. */
         Pricing: {
             /** @enum {string} */
@@ -239,10 +255,10 @@ export interface components {
                 include_usage: boolean;
             };
             /**
-             * @description Optional model-native reasoning level. Passed to the serving chat template and dispatch when supplied. Other values are rejected. It is part of the canonical idempotency payload. The serving runtime may apply an independent reasoning budget; no separate reasoning-token accounting is exposed.
+             * @description Optional model-native reasoning setting. Zuv 1 supports low, medium and high; legacy models may retain historical values. Unsupported values are rejected by model-specific capability validation. The setting is part of the canonical idempotency payload.
              * @enum {string}
              */
-            reasoning_effort?: "low" | "xhigh";
+            reasoning_effort?: "low" | "medium" | "high" | "xhigh";
             tools?: components["schemas"]["FunctionTool"][];
             tool_choice?: ("none" | "auto" | "required") | {
                 /** @enum {string} */
@@ -632,7 +648,7 @@ export interface operations {
                     parallel_tool_calls?: boolean;
                     reasoning?: {
                         /** @enum {string} */
-                        effort?: "low" | "xhigh";
+                        effort?: "low" | "medium" | "high" | "xhigh";
                     };
                     text?: {
                         format?: Record<string, never>;

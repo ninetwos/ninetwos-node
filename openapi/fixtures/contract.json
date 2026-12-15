@@ -47,6 +47,14 @@
       "source": "app/v1/requests/[id]/route.ts"
     },
     {
+      "path": "/v1/responses",
+      "methods": [
+        "POST"
+      ],
+      "scope": "inference:chat",
+      "source": "app/v1/responses/route.ts"
+    },
+    {
       "path": "/v1/usage",
       "methods": [
         "GET"
@@ -66,7 +74,13 @@
     "context_window": "dynamic: capabilities.limits.context_window.effective from /v1/models",
     "reasoning_effort": [
       "low",
+      "medium",
+      "high",
       "xhigh"
+    ],
+    "context_profiles": [
+      "standard",
+      "extended"
     ],
     "stream_options": "only include_usage (boolean); unknown properties rejected",
     "capability_discovery": "GET /v1/models returns capabilities version 1"
@@ -74,7 +88,7 @@
   "idempotency": {
     "key_header": "Idempotency-Key",
     "uniqueness_scope": "organisation + project + idempotency key",
-    "canonicalization": "validateRequest output; max_tokens is normalized to max_completion_tokens; unknown top-level fields are discarded; stream_options accepts only boolean include_usage",
+    "canonicalization": "validateRequest output; max_tokens is normalized to max_completion_tokens; context_profile and model-supported reasoning_effort are preserved; unknown top-level fields are discarded; stream_options accepts only boolean include_usage",
     "replay_identity": "lookup by organisation + project + idempotency key, then credential binding, then canonical_payload_digest; historical settled rows use metering-based input-digest reconstruction",
     "replay_order": "strict JSON/auth -> structural validation -> durable replay -> lifecycle/serving dependencies only for new or resumable work",
     "outage_replay": "completed replay works without endpoint resolution, health, tokenization, rate limiting or new charging for durably identified requests",
@@ -111,6 +125,6 @@
     "unknown_request_fields": "unknown top-level fields are ignored; unknown stream_options properties are rejected",
     "strict_validation": "top-level JSON must be an object; message entries must be objects; stream must be boolean; all documented parameter types are validated before replay",
     "response_identity": "gateway execution UUID; backend chatcmpl ids are never exposed",
-    "model_identity": "zuv-0.5 / Zuv 0.5; internal checkpoint and serving names are never exposed"
+    "model_identity": "caller-selected model from /v1/models; internal checkpoint and serving names are never exposed"
   }
 }

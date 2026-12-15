@@ -10,7 +10,7 @@
 
 export type ChatRole = 'system' | 'user' | 'assistant';
 
-export type ReasoningEffort = 'low' | 'xhigh';
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
 
 export interface ChatMessage {
   role: ChatRole;
@@ -27,6 +27,8 @@ export interface ChatCompletionBase {
    * the server remains authoritative for the models it accepts.
    */
   model: string;
+  /** Optional model-defined context profile (e.g. standard or extended). */
+  context_profile?: string;
   messages: ChatMessage[];
   temperature?: number;
   top_p?: number;
@@ -144,6 +146,17 @@ export interface ModelCapabilities {
   version: '1';
   limits: ModelLimits;
   features: ModelFeatures;
+  /** Model-supported reasoning modes; independent of model identity. */
+  reasoning_efforts?: ReasoningEffort[];
+}
+
+export interface ModelContextProfile {
+  id: string;
+  display_name: string;
+  context_window: number;
+  max_output_tokens: number;
+  default: boolean;
+  qualification: 'unqualified' | 'qualified' | 'retired';
 }
 
 export interface Model {
@@ -152,6 +165,10 @@ export interface Model {
   owned_by: string;
   pricing?: ModelPricing;
   capabilities: ModelCapabilities;
+  /** Available context settings for the same model identity. */
+  context_profiles?: ModelContextProfile[];
+  /** Convenience projection of capabilities.reasoning_efforts. */
+  reasoning_efforts?: ReasoningEffort[];
 }
 
 export interface ModelList {

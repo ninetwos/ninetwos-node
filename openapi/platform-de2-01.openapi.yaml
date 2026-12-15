@@ -21,8 +21,10 @@ info:
       constants. They are exposed through the versioned `capabilities` projection
       on each model and enforced server-side from the caller's capability
       profile. Do not hardcode 4096/8192/512 or model identity.
-    * `reasoning_effort` accepts only `low` and `xhigh`. `reasoning_content`
-      is an unmodelled backend passthrough, not a stable gateway field.
+    * `reasoning_effort` is a model setting. Zuv 1 supports `low`, `medium`
+      and `high`; historical models may retain their own supported values.
+      `reasoning_content` is an unmodelled backend passthrough, not a stable
+      gateway field.
     * Financial idempotency is keyed by `Idempotency-Key` and the canonical
       validated payload. Retry uncertain outcomes with the SAME key and
       identical payload; never blind-restart with a new key. Durable replay is
@@ -282,7 +284,7 @@ paths:
                 reasoning:
                   type: object
                   properties:
-                    effort: { type: string, enum: [low, xhigh] }
+                    effort: { type: string, enum: [low, medium, high, xhigh] }
                 text:
                   type: object
                   properties:
@@ -457,6 +459,14 @@ components:
           $ref: '#/components/schemas/Pricing'
         capabilities:
           $ref: '#/components/schemas/ModelCapabilities'
+        context_profiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelContextProfile'
+        reasoning_efforts:
+          type: array
+          items: { type: string, enum: [low, medium, high, xhigh] }
+          description: Model-supported reasoning modes; Zuv 1 is low/medium/high.
       additionalProperties: true
     ModelCapabilities:
       type: object
@@ -519,6 +529,16 @@ components:
               nullable: true
               enum: [null]
               description: No authoritative reasoning capability flag; null means not advertised.
+    ModelContextProfile:
+      type: object
+      required: [id, display_name, context_window, max_output_tokens, default, qualification]
+      properties:
+        id: { type: string, example: standard }
+        display_name: { type: string, example: Standard (256K) }
+        context_window: { type: integer, example: 262144 }
+        max_output_tokens: { type: integer, example: 16384 }
+        default: { type: boolean }
+        qualification: { type: string, enum: [unqualified, qualified, retired] }
     Pricing:
       type: object
       required: [currency, input_per_million_tokens, output_per_million_tokens]
@@ -605,13 +625,13 @@ components:
             `invalid_stream_options`.
         reasoning_effort:
           type: string
-          enum: [low, xhigh]
+          enum: [low, medium, high, xhigh]
           description: >-
-            Optional model-native reasoning level. Passed to the serving chat
-            template and dispatch when supplied. Other values are rejected.
-            It is part of the canonical idempotency payload. The serving
-            runtime may apply an independent reasoning budget; no separate
-            reasoning-token accounting is exposed.
+            Optional model-native reasoning setting. Zuv 1 supports low,
+            medium and high; legacy models may retain historical values.
+            Unsupported values are rejected by model-specific capability
+            validation. The setting is part of the canonical idempotency
+            payload.
         tools:
           type: array
           maxItems: 64

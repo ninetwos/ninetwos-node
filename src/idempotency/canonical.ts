@@ -179,6 +179,14 @@ export function canonicalChatRequest(input: ChatCompletionRequest): CanonicalCha
     return invalid('invalid_model', 'A caller-selected model is required.');
   }
 
+  const contextProfile = candidate.context_profile;
+  if (
+    contextProfile !== undefined &&
+    (typeof contextProfile !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,49}$/.test(contextProfile))
+  ) {
+    return invalid('invalid_context_profile', 'context_profile must be a valid profile identifier.');
+  }
+
   const messages = validateMessages(candidate.messages);
 
   const maxCompletionTokens = candidate.max_completion_tokens ?? candidate.max_tokens;
@@ -226,14 +234,17 @@ export function canonicalChatRequest(input: ChatCompletionRequest): CanonicalCha
   if (
     reasoningEffort !== undefined &&
     reasoningEffort !== 'low' &&
+    reasoningEffort !== 'medium' &&
+    reasoningEffort !== 'high' &&
     reasoningEffort !== 'xhigh'
   ) {
-    return invalid('invalid_reasoning_effort', 'reasoning_effort must be low or xhigh.');
+    return invalid('invalid_reasoning_effort', 'reasoning_effort is not a supported reasoning mode.');
   }
 
   const streamOptions = normalizeStreamOptions(candidate.stream_options);
   const request: ChatCompletionRequest = {
     model: candidate.model,
+    ...(contextProfile !== undefined ? { context_profile: contextProfile as string } : {}),
     messages,
     max_completion_tokens: maxCompletionTokens,
     stream,
@@ -241,7 +252,7 @@ export function canonicalChatRequest(input: ChatCompletionRequest): CanonicalCha
     ...(topP !== undefined ? { top_p: topP as number } : {}),
     ...(stop !== undefined ? { stop: [...(stop as string[])] } : {}),
     ...(reasoningEffort !== undefined
-      ? { reasoning_effort: reasoningEffort as 'low' | 'xhigh' }
+      ? { reasoning_effort: reasoningEffort as 'low' | 'medium' | 'high' | 'xhigh' }
       : {}),
     // Preserve the caller's stream_options exactly; the server hashes it as
     // supplied. In particular, do not inject include_usage=true.

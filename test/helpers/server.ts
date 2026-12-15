@@ -550,16 +550,28 @@ export class TestServer {
         });
         return;
       }
+      const contextProfile = body.context_profile;
+      if (
+        contextProfile !== undefined &&
+        (typeof contextProfile !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,49}$/.test(contextProfile))
+      ) {
+        sendJson(res, 400, {
+          error: { code: 'invalid_context_profile', message: 'context_profile must be a valid profile identifier.' },
+        });
+        return;
+      }
       const reasoningEffort = body.reasoning_effort;
       if (
         reasoningEffort !== undefined &&
         reasoningEffort !== 'low' &&
+        reasoningEffort !== 'medium' &&
+        reasoningEffort !== 'high' &&
         reasoningEffort !== 'xhigh'
       ) {
         sendJson(res, 400, {
           error: {
             code: 'invalid_reasoning_effort',
-            message: 'reasoning_effort must be low or xhigh.',
+            message: 'reasoning_effort is not a supported reasoning mode.',
           },
         });
         return;
@@ -575,6 +587,7 @@ export class TestServer {
       }
       const canonical = canonicalize({
         model: body.model,
+        ...(contextProfile !== undefined ? { context_profile: contextProfile } : {}),
         messages,
         max_completion_tokens: maxTokens,
         stream,

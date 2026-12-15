@@ -50,8 +50,8 @@ test('model discovery returns typed models, dynamic capabilities and sends beare
   assert.equal(result.data[0]?.id, 'zuv-0.5');
   assert.equal(result.data[0]?.pricing?.currency, 'USD');
   assert.equal(result.data[0]?.capabilities.version, '1');
-  assert.equal(result.data[0]?.capabilities.limits.context_window.effective, 32768);
-  assert.equal(result.data[0]?.capabilities.limits.max_output_tokens.recommended, 4096);
+  assert.equal(result.data[0]?.capabilities.limits.context_window.effective, 98304);
+  assert.equal(result.data[0]?.capabilities.limits.max_output_tokens.recommended, 8192);
   assert.equal(result.data[0]?.capabilities.features.streaming, true);
   assert.equal(result.data[0]?.capabilities.features.reasoning_effort, null);
   const request = server.requests.find((entry) => entry.path === '/v1/models');
@@ -64,8 +64,8 @@ test('model discovery returns typed models, dynamic capabilities and sends beare
 
 test('capability helpers consume discovery values without hardcoded limits', async () => {
   const model = await client().models.retrieve('zuv-0.5');
-  assert.equal(effectiveContextWindow(model), 32768);
-  assert.equal(recommendedMaxOutputTokens(model), 4096);
+  assert.equal(effectiveContextWindow(model), 98304);
+  assert.equal(recommendedMaxOutputTokens(model), 8192);
   assert.equal(modelFeature(model, 'streaming'), true);
   assert.equal(modelFeature(model, 'execution_lookup'), true);
   assert.equal(modelFeature(model, 'reasoning_effort'), null);
@@ -86,6 +86,19 @@ test('chat completion is typed, server-authoritative and uses an idempotency key
   assert.equal(body.model, 'zuv-0.5');
   assert.equal(body.max_completion_tokens, 16);
   assert.equal(body.stream, false);
+});
+
+test('context profile and reasoning effort are preserved in the wire payload', async () => {
+  const key = 'context-reasoning';
+  await client().chat.completions.create(
+    { ...baseRequest, model: 'zuv-1', context_profile: 'extended', reasoning_effort: 'medium' },
+    { idempotencyKey: key },
+  );
+  const sent = server.requests.find((entry) => entry.path === '/v1/chat/completions');
+  const body = JSON.parse(sent?.body ?? '{}');
+  assert.equal(body.model, 'zuv-1');
+  assert.equal(body.context_profile, 'extended');
+  assert.equal(body.reasoning_effort, 'medium');
 });
 
 test('caller-selected model is sent unchanged and never replaced', async () => {
