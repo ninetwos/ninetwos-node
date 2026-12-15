@@ -16,7 +16,7 @@ const specRelative = 'openapi/platform-4103ec16519fedafaad0cc4b12b09277c2a4e5a9.
 const specPath = join(root, specRelative);
 const outputPath = join(root, 'src/generated/platform-api.ts');
 const generatorVersion = '7.13.0';
-const vendoredSnapshot = '4103ec16519fedafaad0cc4b12b09277c2a4e5a9';
+const vendoredSnapshot = 'd80dc35-de2-01-model-agnostic';
 
 const spec = readFileSync(specPath);
 const specSha256 = createHash('sha256').update(spec).digest('hex');

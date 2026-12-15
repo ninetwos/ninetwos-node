@@ -3,9 +3,9 @@
  *
  * Source: NineTwo's public API contract snapshot
  * Public release: https://github.com/ninetwos/ninetwos-docs/releases/tag/public-contract-v0.5.0
- * Vendored snapshot: 4103ec16519fedafaad0cc4b12b09277c2a4e5a9
+ * Vendored snapshot: d80dc35-de2-01-model-agnostic
  * Spec: openapi/platform-4103ec16519fedafaad0cc4b12b09277c2a4e5a9.openapi.yaml
- * Spec SHA-256: 4359ef82d181ec35e98cb08f2371871663a66d309ec078e83aee0a016d3c97f8
+ * Spec SHA-256: 89bf4b9d68f978c81481c02c141761babcc2837b0cf6f4976383d2496ca1c6b4
  * Generator: openapi-typescript@7.13.0
  *
  * Regenerate with: npm run generate:types
@@ -54,6 +54,29 @@ export interface paths {
          *     Streaming responses are SSE. Each `data:` frame is a JSON `ChatCompletionChunk`, optionally a `UsageEvent` when `stream_options.include_usage=true`, followed by `data: [DONE]` only after settlement. There is no SSE error frame; failures surface as an HTTP error or a stream error/close and must be recovered through the idempotency key and request status.
          */
         post: operations["createChatCompletion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/responses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a model response (Responses API compatibility)
+         * @description Stateless OpenAI Responses-compatible surface backed by the same
+         *     admission, reservation, execution, settlement and replay pipeline as
+         *     Chat Completions. Supports function tools, tool results, reasoning
+         *     controls, structured text formats and streaming Responses events.
+         */
+        post: operations["createResponse"];
         delete?: never;
         options?: never;
         head?: never;
@@ -190,8 +213,10 @@ export interface components {
         };
         /** @description Supply `max_completion_tokens` (canonical) or `max_tokens` (alias). Unknown top-level fields are accepted and ignored for validation and idempotency; `stream_options` is hashed as supplied. */
         ChatCompletionRequest: ({
-            /** @enum {string} */
-            model: "zuv-0.5";
+            /** @description Registered model identifier from GET /v1/models. */
+            model: string;
+            /** @description Optional model-specific context profile (for example standard or extended). */
+            context_profile?: string;
             messages: components["schemas"]["Message"][];
             /** @description Canonical output cap. Required unless `max_tokens` is supplied. The upper bound is dynamic: it is resolved from the caller's capability profile (commercial default 4096; enterprise/government profiles may differ). It is not a fixed protocol constant. Dynamic limits are enforced for new/resumable work; replay uses structural validation so a previously accepted request remains replayable. If both this and `max_tokens` are present, this value wins; a conflict is not rejected. A present non-null invalid value does not fall back to `max_tokens`. */
             max_completion_tokens?: number;
@@ -218,13 +243,59 @@ export interface components {
              * @enum {string}
              */
             reasoning_effort?: "low" | "xhigh";
+            tools?: components["schemas"]["FunctionTool"][];
+            tool_choice?: ("none" | "auto" | "required") | {
+                /** @enum {string} */
+                type: "function";
+                function: {
+                    name: string;
+                };
+            };
+            parallel_tool_calls?: boolean;
+            response_format?: {
+                /** @enum {string} */
+                type: "text" | "json_object";
+            } | {
+                /** @enum {string} */
+                type: "json_schema";
+                json_schema: Record<string, never>;
+            };
         } & {
             [key: string]: unknown;
         }) | unknown | unknown;
+        FunctionTool: {
+            /** @enum {string} */
+            type: "function";
+            function: {
+                name: string;
+                description?: string;
+                parameters?: Record<string, never>;
+                strict?: boolean;
+            };
+        };
+        ToolCall: {
+            id: string;
+            /** @enum {string} */
+            type: "function";
+            function: {
+                name: string;
+                arguments: string;
+            };
+        };
         Message: {
             /** @enum {string} */
-            role: "system" | "user" | "assistant";
-            content: string;
+            role: "system" | "user" | "assistant" | "tool";
+            content?: string | {
+                /** @enum {string} */
+                type?: "text" | "image_url";
+                text?: string;
+                image_url?: {
+                    url?: string;
+                };
+            }[] | null;
+            tool_calls?: components["schemas"]["ToolCall"][];
+            tool_call_id?: string;
+            name?: string;
         } & {
             [key: string]: unknown;
         };
@@ -238,8 +309,8 @@ export interface components {
             object: "chat.completion";
             /** @description Unix seconds. */
             created: number;
-            /** @enum {string} */
-            model: "zuv-0.5";
+            /** @description Caller-selected registered model identifier. */
+            model: string;
             choices: components["schemas"]["ChatChoice"][];
             usage: components["schemas"]["Usage"];
         };
@@ -272,8 +343,8 @@ export interface components {
             /** @enum {string} */
             object?: "chat.completion.chunk";
             created?: number;
-            /** @enum {string} */
-            model?: "zuv-0.5";
+            /** @description Caller-selected registered model identifier. */
+            model?: string;
             choices?: {
                 index?: number;
                 delta?: {
@@ -525,6 +596,73 @@ export interface operations {
                 };
             };
             413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    createResponse: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    model: string;
+                    context_profile?: string;
+                    instructions?: string;
+                    input: unknown;
+                    max_output_tokens?: number;
+                    temperature?: number;
+                    top_p?: number;
+                    stream?: boolean;
+                    tools?: {
+                        /** @enum {string} */
+                        type: "function";
+                        name: string;
+                        description?: string;
+                        parameters?: Record<string, never>;
+                        strict?: boolean;
+                    }[];
+                    tool_choice?: unknown;
+                    parallel_tool_calls?: boolean;
+                    reasoning?: {
+                        /** @enum {string} */
+                        effort?: "low" | "xhigh";
+                    };
+                    text?: {
+                        format?: Record<string, never>;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Response object or Responses API event stream */
+            200: {
+                headers: {
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            402: components["responses"]["PaymentRequired"];
+            403: components["responses"]["Forbidden"];
+            /** @description Idempotency conflict, in-flight execution, or terminal outcome. */
+            409: {
+                headers: {
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             503: components["responses"]["ServiceUnavailable"];
         };

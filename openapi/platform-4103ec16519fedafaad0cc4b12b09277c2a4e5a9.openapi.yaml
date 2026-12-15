@@ -3,7 +3,7 @@ info:
   title: NINETWO'S Public API
   version: 0.5.0
   description: |
-    Public, OpenAI-compatible inference API for NINETWO'S Zuv 0.5.
+    Public, model-agnostic OpenAI-compatible inference API for NINETWO'S registered models, including Zuv 1.
 
     Canonical origin: https://api.ninetwos.com
 
@@ -34,6 +34,8 @@ info:
       behaviour.
     * `X-Request-Id` is the gateway execution id and the recovery handle for
       `GET /v1/requests/{id}`.
+    * Model identity is the caller-selected model from `/v1/models`; internal
+      checkpoint and serving names are never exposed.
 
     Private console, platform-administration, operator and internal routes are
     deliberately excluded from this document. See `docs/api/specs/`.
@@ -47,7 +49,7 @@ info:
       - Removing/renaming a field, changing a field type, narrowing an enum, or changing idempotency/replay semantics requires a new major version or an explicit migration window.
       - The `max_tokens` alias will not be removed without a deprecation notice.
     identity:
-      - Public model id is `zuv-0.5`; public name is `Zuv 0.5`.
+      - Public model id is the caller-selected model from `/v1/models`; public name comes from the registry manifest.
       - Response `id` is the gateway execution UUID, not a backend `chatcmpl-*` id.
       - Internal checkpoint, tokenizer, serving endpoint and tariff revision identifiers are not part of the public identity contract.
     pricing:
@@ -229,6 +231,85 @@ paths:
                 $ref: '#/components/schemas/Error'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/responses:
+    post:
+      summary: Create a model response (Responses API compatibility)
+      operationId: createResponse
+      x-required-scope: inference:chat
+      description: |
+        Stateless OpenAI Responses-compatible surface backed by the same
+        admission, reservation, execution, settlement and replay pipeline as
+        Chat Completions. Supports function tools, tool results, reasoning
+        controls, structured text formats and streaming Responses events.
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, input]
+              properties:
+                model: { type: string }
+                context_profile: { type: string }
+                instructions: { type: string }
+                input: {}
+                max_output_tokens: { type: integer, minimum: 1 }
+                temperature: { type: number, minimum: 0, maximum: 2 }
+                top_p: { type: number, minimum: 0, maximum: 1 }
+                stream: { type: boolean }
+                tools:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, name]
+                    properties:
+                      type: { type: string, enum: [function] }
+                      name: { type: string }
+                      description: { type: string }
+                      parameters: { type: object }
+                      strict: { type: boolean }
+                tool_choice: {}
+                parallel_tool_calls: { type: boolean }
+                reasoning:
+                  type: object
+                  properties:
+                    effort: { type: string, enum: [low, xhigh] }
+                text:
+                  type: object
+                  properties:
+                    format: { type: object }
+      responses:
+        '200':
+          description: Response object or Responses API event stream
+          headers:
+            X-Request-Id:
+              schema: { type: string, format: uuid }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          $ref: '#/components/responses/PaymentRequired'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Idempotency conflict, in-flight execution, or terminal outcome.
+          headers:
+            X-Request-Id:
+              schema: { type: string, format: uuid }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -455,7 +536,12 @@ components:
       properties:
         model:
           type: string
-          enum: [zuv-0.5]
+          pattern: '^[a-z0-9][a-z0-9._-]{0,99}$'
+          description: Registered model identifier from GET /v1/models.
+        context_profile:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9._-]{0,49}$'
+          description: Optional model-specific context profile (for example standard or extended).
         messages:
           type: array
           minItems: 1
@@ -526,20 +612,93 @@ components:
             It is part of the canonical idempotency payload. The serving
             runtime may apply an independent reasoning budget; no separate
             reasoning-token accounting is exposed.
+        tools:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/FunctionTool'
+        tool_choice:
+          oneOf:
+            - { type: string, enum: [none, auto, required] }
+            - type: object
+              required: [type, function]
+              properties:
+                type: { type: string, enum: [function] }
+                function:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: { type: string }
+        parallel_tool_calls:
+          type: boolean
+        response_format:
+          oneOf:
+            - type: object
+              required: [type]
+              properties:
+                type: { type: string, enum: [text, json_object] }
+            - type: object
+              required: [type, json_schema]
+              properties:
+                type: { type: string, enum: [json_schema] }
+                json_schema: { type: object }
       anyOf:
         - required: [max_completion_tokens]
         - required: [max_tokens]
       additionalProperties: true
+    FunctionTool:
+      type: object
+      required: [type, function]
+      properties:
+        type: { type: string, enum: [function] }
+        function:
+          type: object
+          required: [name]
+          properties:
+            name: { type: string, pattern: '^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$' }
+            description: { type: string }
+            parameters: { type: object }
+            strict: { type: boolean }
+    ToolCall:
+      type: object
+      required: [id, type, function]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [function] }
+        function:
+          type: object
+          required: [name, arguments]
+          properties:
+            name: { type: string }
+            arguments: { type: string }
     Message:
       type: object
-      required: [role, content]
+      required: [role]
       properties:
         role:
           type: string
-          enum: [system, user, assistant]
+          enum: [system, user, assistant, tool]
         content:
-          type: string
-          maxLength: 32768
+          oneOf:
+            - { type: string, maxLength: 32768 }
+            - type: array
+              items:
+                type: object
+                properties:
+                  type: { type: string, enum: [text, image_url] }
+                  text: { type: string }
+                  image_url:
+                    type: object
+                    properties:
+                      url: { type: string }
+            - { type: 'null' }
+        tool_calls:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/ToolCall'
+        tool_call_id: { type: string }
+        name: { type: string }
       additionalProperties: true
     ChatCompletion:
       type: object
@@ -557,7 +716,7 @@ components:
           description: Unix seconds.
         model:
           type: string
-          enum: [zuv-0.5]
+          description: Caller-selected registered model identifier.
         choices:
           type: array
           items:
@@ -612,7 +771,7 @@ components:
           type: integer
         model:
           type: string
-          enum: [zuv-0.5]
+          description: Caller-selected registered model identifier.
         choices:
           type: array
           items:
