@@ -14,8 +14,15 @@ import type {
   UpdateAgentInput,
 } from '../types/agents.js';
 import type { RequestOptions } from './options.js';
+import { InvalidRequestError } from '../errors.js';
 
 function scopeBody(scope: AgentScope): Record<string, string> {
+  if ((scope.organizationId === undefined) !== (scope.projectId === undefined)) {
+    throw new InvalidRequestError('organizationId and projectId must be supplied together.', {
+      code: 'invalid_scope',
+      status: 400,
+    });
+  }
   return {
     ...(scope.organizationId ? { organizationId: scope.organizationId } : {}),
     ...(scope.projectId ? { projectId: scope.projectId } : {}),

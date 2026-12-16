@@ -5,7 +5,7 @@
  * Public release: https://github.com/ninetwos/ninetwos-docs/releases/tag/public-contract-v0.5.0
  * Vendored snapshot: de2-01-model-agnostic
  * Spec: openapi/platform-de2-01.openapi.yaml
- * Spec SHA-256: 70ca211835bc4d2529d7a7ad68ca16811b65da7d0104a9ae76eaf857b9b07e69
+ * Spec SHA-256: 3aaa3e63f88879d0cd8c2182618f00ea6d7a9248764fff30791c9ca2239396e2
  * Generator: openapi-typescript@7.13.0
  *
  * Regenerate with: npm run generate:types
@@ -228,9 +228,9 @@ export interface components {
         Pricing: {
             /** @enum {string} */
             currency: "USD";
-            /** @example $1.25 */
+            /** @example 1.25 */
             input_per_million_tokens: string;
-            /** @example $2.85 */
+            /** @example 2.85 */
             output_per_million_tokens: string;
         };
         /** @description Supply `max_completion_tokens` (canonical) or `max_tokens` (alias). Unknown top-level fields are accepted and ignored for validation and idempotency; `stream_options` is hashed as supplied. */
@@ -277,7 +277,9 @@ export interface components {
             } | {
                 /** @enum {string} */
                 type: "json_schema";
-                json_schema: Record<string, never>;
+                json_schema: {
+                    [key: string]: unknown;
+                };
             };
         } & {
             [key: string]: unknown;
@@ -288,7 +290,9 @@ export interface components {
             function: {
                 name: string;
                 description?: string;
-                parameters?: Record<string, never>;
+                parameters?: {
+                    [key: string]: unknown;
+                };
                 strict?: boolean;
             };
         };
@@ -634,7 +638,9 @@ export interface operations {
                     model: string;
                     context_profile?: string;
                     instructions?: string;
-                    input: unknown;
+                    input: string | {
+                        [key: string]: unknown;
+                    }[];
                     max_output_tokens?: number;
                     temperature?: number;
                     top_p?: number;
@@ -644,7 +650,9 @@ export interface operations {
                         type: "function";
                         name: string;
                         description?: string;
-                        parameters?: Record<string, never>;
+                        parameters?: {
+                            [key: string]: unknown;
+                        };
                         strict?: boolean;
                     }[];
                     tool_choice?: unknown;

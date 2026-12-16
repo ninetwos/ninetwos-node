@@ -204,18 +204,18 @@ test('context profiles retain independent authoritative pricing', async () => {
     {
       id: 'standard', display_name: 'Standard (256K)', context_window: 262144,
       max_output_tokens: 16384, default: true, qualification: 'qualified',
-      pricing: { currency: 'USD', input_per_million_tokens: '$1.50', output_per_million_tokens: '$5.50' },
+      pricing: { currency: 'USD', input_per_million_tokens: '1.50', output_per_million_tokens: '5.50' },
     },
     {
       id: 'extended', display_name: 'Extended (1M)', context_window: 1048576,
       max_output_tokens: 16384, default: false, qualification: 'qualified',
-      pricing: { currency: 'USD', input_per_million_tokens: '$3.00', output_per_million_tokens: '$8.00' },
+      pricing: { currency: 'USD', input_per_million_tokens: '3.00', output_per_million_tokens: '8.00' },
     },
   ];
   server.modelsPayload = { object: 'list', data: [entry] };
   const model = await client().models.retrieve('zuv-tiered');
   assert.deepEqual(model.context_profiles?.map((profile) => profile.pricing), [
-    { currency: 'USD', input_per_million_tokens: '$1.50', output_per_million_tokens: '$5.50' },
-    { currency: 'USD', input_per_million_tokens: '$3.00', output_per_million_tokens: '$8.00' },
+    { currency: 'USD', input_per_million_tokens: '1.50', output_per_million_tokens: '5.50' },
+    { currency: 'USD', input_per_million_tokens: '3.00', output_per_million_tokens: '8.00' },
   ]);
 });

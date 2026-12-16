@@ -3,7 +3,12 @@ import { InvalidRequestError } from '../errors.js';
 import { isValidModelId, isValidReasoningEffort } from '../model-identifiers.js';
 import type {
   ChatCompletionRequest,
+  ChatContentPart,
+  ChatFunctionTool,
   ChatMessage,
+  ChatResponseFormat,
+  ChatToolCall,
+  ChatToolChoice,
   ReasoningEffort,
   StreamOptions,
 } from '../types/api.js';
@@ -136,21 +141,206 @@ function validateMessages(value: unknown): ChatMessage[] {
     const message = entry as Record<string, unknown>;
     if (
       typeof message.role !== 'string' ||
-      !['system', 'user', 'assistant'].includes(message.role)
+      !['system', 'user', 'assistant', 'tool'].includes(message.role)
     ) {
       return invalid(
         'invalid_message_role',
-        `Message ${index}: role must be system, user or assistant.`,
+        `Message ${index}: role must be system, user, assistant or tool.`,
       );
     }
-    if (typeof message.content !== 'string' || message.content.length > 32_768) {
+    let content: ChatMessage['content'] = null;
+    if (typeof message.content === 'string') {
+      if (message.content.length > 32_768) {
+        return invalid(
+          'invalid_message_content',
+          `Message ${index}: content must be at most 32768 characters.`,
+        );
+      }
+      content = message.content;
+    } else if (Array.isArray(message.content)) {
+      let textLength = 0;
+      for (const raw of message.content) {
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+          return invalid(
+            'invalid_message_content',
+            `Message ${index}: invalid content part.`,
+          );
+        }
+        const part = raw as Record<string, unknown>;
+        if (part.type === 'text' && typeof part.text === 'string') {
+          textLength += part.text.length;
+        } else if (
+          part.type === 'image_url' &&
+          typeof part.image_url === 'object' &&
+          part.image_url !== null &&
+          !Array.isArray(part.image_url) &&
+          typeof (part.image_url as Record<string, unknown>).url === 'string'
+        ) {
+          const url = (part.image_url as Record<string, unknown>).url as string;
+          if (url.length > 32_768) {
+            return invalid(
+              'invalid_message_content',
+              `Message ${index}: invalid image content.`,
+            );
+          }
+        } else {
+          return invalid(
+            'invalid_message_content',
+            `Message ${index}: unsupported content part.`,
+          );
+        }
+      }
+      if (textLength > 32_768) {
+        return invalid(
+          'invalid_message_content',
+          `Message ${index}: content must be at most 32768 characters.`,
+        );
+      }
+      content = message.content as ChatContentPart[];
+    } else if (message.content !== null && message.content !== undefined) {
       return invalid(
         'invalid_message_content',
-        `Message ${index}: content must be a string of at most 32768 characters.`,
+        `Message ${index}: content must be a string, content parts, or null.`,
       );
     }
-    return { role: message.role as ChatMessage['role'], content: message.content };
+    const result: ChatMessage = {
+      role: message.role as ChatMessage['role'],
+      content,
+    };
+    if (message.tool_calls !== undefined) {
+      if (!Array.isArray(message.tool_calls) || message.tool_calls.length > 64) {
+        return invalid(
+          'invalid_tool_calls',
+          `Message ${index}: tool_calls must be a bounded array.`,
+        );
+      }
+      result.tool_calls = message.tool_calls.map((raw, toolIndex) => {
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+          return invalid(
+            'invalid_tool_calls',
+            `Message ${index} tool call ${toolIndex} is invalid.`,
+          );
+        }
+        const call = raw as Record<string, unknown>;
+        const fn = call.function as Record<string, unknown> | undefined;
+        if (
+          typeof call.id !== 'string' ||
+          call.type !== 'function' ||
+          !fn ||
+          typeof fn.name !== 'string' ||
+          typeof fn.arguments !== 'string' ||
+          !/^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/.test(fn.name)
+        ) {
+          return invalid(
+            'invalid_tool_calls',
+            `Message ${index} tool call ${toolIndex} is invalid.`,
+          );
+        }
+        const normalized: ChatToolCall = {
+          id: call.id,
+          type: 'function',
+          function: { name: fn.name, arguments: fn.arguments },
+        };
+        return normalized;
+      });
+    }
+    if (message.tool_call_id !== undefined) {
+      if (typeof message.tool_call_id !== 'string' || !message.tool_call_id) {
+        return invalid(
+          'invalid_tool_calls',
+          `Message ${index}: tool_call_id is invalid.`,
+        );
+      }
+      result.tool_call_id = message.tool_call_id;
+    }
+    if (message.role === 'tool' && !result.tool_call_id) {
+      return invalid(
+        'invalid_tool_calls',
+        `Message ${index}: tool messages require tool_call_id.`,
+      );
+    }
+    if (message.name !== undefined) {
+      if (typeof message.name !== 'string' || !message.name) {
+        return invalid('invalid_messages', `Message ${index}: name is invalid.`);
+      }
+      result.name = message.name;
+    }
+    return result;
   });
+}
+
+function normalizeTools(value: unknown): ChatFunctionTool[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 64) {
+    return invalid('invalid_tools', 'tools must be a bounded array of function tools.');
+  }
+  return value.map((raw, index) => {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      return invalid('invalid_tools', `Tool ${index} is invalid.`);
+    }
+    const tool = raw as Record<string, unknown>;
+    const fn = tool.function as Record<string, unknown> | undefined;
+    if (
+      tool.type !== 'function' ||
+      !fn ||
+      typeof fn.name !== 'string' ||
+      !/^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/.test(fn.name) ||
+      (fn.parameters !== undefined &&
+        (typeof fn.parameters !== 'object' ||
+          fn.parameters === null ||
+          Array.isArray(fn.parameters)))
+    ) {
+      return invalid('invalid_tools', `Tool ${index} is invalid.`);
+    }
+    return {
+      type: 'function',
+      function: {
+        name: fn.name,
+        ...(typeof fn.description === 'string' ? { description: fn.description } : {}),
+        ...(fn.parameters !== undefined
+          ? { parameters: fn.parameters as Record<string, unknown> }
+          : {}),
+        ...(typeof fn.strict === 'boolean' ? { strict: fn.strict } : {}),
+      },
+    };
+  });
+}
+
+function normalizeToolChoice(value: unknown): ChatToolChoice | undefined {
+  if (value === undefined) return undefined;
+  if (value === 'none' || value === 'auto' || value === 'required') return value;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return invalid('invalid_tool_choice', 'tool_choice is invalid.');
+  }
+  const choice = value as Record<string, unknown>;
+  const fn = choice.function as Record<string, unknown> | undefined;
+  if (choice.type !== 'function' || !fn || typeof fn.name !== 'string') {
+    return invalid('invalid_tool_choice', 'tool_choice is invalid.');
+  }
+  return { type: 'function', function: { name: fn.name } };
+}
+
+function normalizeResponseFormat(value: unknown): ChatResponseFormat | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return invalid('invalid_response_format', 'response_format must be an object.');
+  }
+  const format = value as Record<string, unknown>;
+  if (format.type === 'text' || format.type === 'json_object') {
+    return { type: format.type };
+  }
+  if (
+    format.type === 'json_schema' &&
+    typeof format.json_schema === 'object' &&
+    format.json_schema !== null &&
+    !Array.isArray(format.json_schema)
+  ) {
+    return {
+      type: 'json_schema',
+      json_schema: format.json_schema as Record<string, unknown>,
+    };
+  }
+  return invalid('invalid_response_format', 'response_format is invalid.');
 }
 
 export interface CanonicalChatRequest {
@@ -244,6 +434,13 @@ export function canonicalChatRequest(input: ChatCompletionRequest): CanonicalCha
   }
 
   const streamOptions = normalizeStreamOptions(candidate.stream_options);
+  const tools = normalizeTools(candidate.tools);
+  const toolChoice = normalizeToolChoice(candidate.tool_choice);
+  const parallelToolCalls = candidate.parallel_tool_calls;
+  if (parallelToolCalls !== undefined && typeof parallelToolCalls !== 'boolean') {
+    return invalid('invalid_tool_choice', 'parallel_tool_calls must be a boolean.');
+  }
+  const responseFormat = normalizeResponseFormat(candidate.response_format);
   const request: ChatCompletionRequest = {
     model: candidate.model,
     ...(contextProfile !== undefined ? { context_profile: contextProfile as string } : {}),
@@ -256,6 +453,12 @@ export function canonicalChatRequest(input: ChatCompletionRequest): CanonicalCha
     ...(reasoningEffort !== undefined
       ? { reasoning_effort: reasoningEffort as ReasoningEffort }
       : {}),
+    ...(tools !== undefined ? { tools } : {}),
+    ...(toolChoice !== undefined ? { tool_choice: toolChoice } : {}),
+    ...(parallelToolCalls !== undefined
+      ? { parallel_tool_calls: parallelToolCalls as boolean }
+      : {}),
+    ...(responseFormat !== undefined ? { response_format: responseFormat } : {}),
     // Preserve the caller's stream_options exactly; the server hashes it as
     // supplied. In particular, do not inject include_usage=true.
     ...(streamOptions !== undefined ? { stream_options: streamOptions } : {}),

@@ -8,7 +8,38 @@
  * Vendored contract provenance is recorded in `src/generated/README.md`.
  */
 
-export type ChatRole = 'system' | 'user' | 'assistant';
+export type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
+
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+export interface ChatToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+
+export interface ChatFunctionTool {
+  type: 'function';
+  function: {
+    name: string;
+    description?: string;
+    parameters?: Record<string, unknown>;
+    strict?: boolean;
+  };
+}
+
+export type ChatToolChoice =
+  | 'none'
+  | 'auto'
+  | 'required'
+  | { type: 'function'; function: { name: string } };
+
+export type ChatResponseFormat =
+  | { type: 'text' }
+  | { type: 'json_object' }
+  | { type: 'json_schema'; json_schema: Record<string, unknown> };
 
 /**
  * Model-defined reasoning identifier.
@@ -22,7 +53,10 @@ export type ReasoningEffort = string;
 
 export interface ChatMessage {
   role: ChatRole;
-  content: string;
+  content: string | ChatContentPart[] | null;
+  tool_calls?: ChatToolCall[];
+  tool_call_id?: string;
+  name?: string;
 }
 
 export interface StreamOptions {
@@ -42,6 +76,10 @@ export interface ChatCompletionBase {
   top_p?: number;
   stop?: string[];
   reasoning_effort?: ReasoningEffort;
+  tools?: ChatFunctionTool[];
+  tool_choice?: ChatToolChoice;
+  parallel_tool_calls?: boolean;
+  response_format?: ChatResponseFormat;
   stream?: boolean;
   stream_options?: StreamOptions;
 }
@@ -72,6 +110,8 @@ export interface ChatCompletionChoice {
     content: string | null;
     /** Unstable, unmodelled backend passthrough. */
     reasoning_content?: string;
+    /** Tool calls emitted by the model, when the request enabled tools. */
+    tool_calls?: ChatToolCall[];
   };
   finish_reason: string;
 }
@@ -93,6 +133,7 @@ export interface ChatCompletionChunkChoice {
     content?: string;
     /** Unstable, unmodelled backend passthrough; not accumulated by the SDK. */
     reasoning_content?: string;
+    tool_calls?: ChatToolCall[];
   };
   finish_reason: string | null;
 }

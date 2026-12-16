@@ -26,8 +26,8 @@ function defaultModelsPayload(): { object: 'list'; data: unknown[] } {
         default_reasoning_effort: 'medium',
         pricing: {
           currency: 'USD',
-          input_per_million_tokens: '$1.00',
-          output_per_million_tokens: '$6.00',
+          input_per_million_tokens: '1.00',
+          output_per_million_tokens: '6.00',
         },
       },
     ],
@@ -373,8 +373,8 @@ export class TestServer {
         outcome: 'completed',
         price: {
           currency: 'USD',
-          input_per_million_tokens: '$1.00',
-          output_per_million_tokens: '$6.00',
+          input_per_million_tokens: '1.00',
+          output_per_million_tokens: '6.00',
         },
         evidence: {
           digest: 'a'.repeat(64),

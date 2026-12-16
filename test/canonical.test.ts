@@ -161,7 +161,8 @@ test('strict structural validation rejects malformed envelopes and stream types'
     [{ ...valid, messages: [] }, 'invalid_messages'],
     [{ ...valid, messages: [null] }, 'invalid_messages'],
     [{ ...valid, messages: [[valid.messages[0]]] }, 'invalid_messages'],
-    [{ ...valid, messages: [{ role: 'tool', content: 'x' }] }, 'invalid_message_role'],
+    [{ ...valid, messages: [{ role: 'tool', content: 'x' }] }, 'invalid_tool_calls'],
+    [{ ...valid, messages: [{ role: 'invalid', content: 'x' }] }, 'invalid_message_role'],
     [{ ...valid, messages: [{ role: 'user', content: 3 }] }, 'invalid_message_content'],
     [{ ...valid, stream: 'true' }, 'invalid_stream'],
     [{ ...valid, stream: 123 }, 'invalid_stream'],
@@ -296,4 +297,63 @@ test('default reasoning literal is UI-only and rejected on the wire', () => {
     max_completion_tokens: 8,
   });
   assert.equal('reasoning_effort' in JSON.parse(omitted.canonicalPayload), false);
+});
+
+test('canonicalChatRequest preserves tool calls, tool results and structured output', () => {
+  const request = {
+    model: 'test-model',
+    messages: [
+      { role: 'user', content: 'weather?' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          {
+            id: 'call_1',
+            type: 'function',
+            function: { name: 'weather', arguments: '{"city":"Paris"}' },
+          },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'call_1', content: 'sunny' },
+    ],
+    max_completion_tokens: 512,
+    tools: [
+      {
+        type: 'function',
+        function: {
+          name: 'weather',
+          description: 'Get weather',
+          parameters: { type: 'object', properties: { city: { type: 'string' } } },
+        },
+      },
+    ],
+    tool_choice: { type: 'function', function: { name: 'weather' } },
+    parallel_tool_calls: false,
+    response_format: { type: 'json_schema', json_schema: { name: 'answer', schema: { type: 'object' } } },
+  } as const;
+  const canonical = canonicalChatRequest(request as never);
+  assert.deepEqual(canonical.request.tools, request.tools);
+  assert.deepEqual(canonical.request.messages[1], request.messages[1]);
+  assert.deepEqual(canonical.request.messages[2], request.messages[2]);
+  assert.deepEqual(canonical.request.tool_choice, request.tool_choice);
+  assert.deepEqual(canonical.request.response_format, request.response_format);
+  const changed = canonicalChatRequest({
+    ...request,
+    messages: [
+      request.messages[0],
+      {
+        ...request.messages[1],
+        tool_calls: [
+          {
+            id: 'call_1',
+            type: 'function',
+            function: { name: 'weather', arguments: '{"city":"London"}' },
+          },
+        ],
+      },
+      request.messages[2],
+    ],
+  } as never);
+  assert.notEqual(changed.payloadDigest, canonical.payloadDigest);
 });
