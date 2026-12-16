@@ -4,7 +4,27 @@
   "public_model": {
     "id": "zuv-0.5",
     "name": "Zuv 0.5",
-    "owner": "NINETWO’s"
+    "owner": "NINETWO\u2019s"
+  },
+  "zuv1_pricing": {
+    "currency": "USD",
+    "input_per_million_tokens": "1.50",
+    "output_per_million_tokens": "5.50",
+    "cache": "inclusive at input rate",
+    "tariff_reference": "zuv-1-public-2026-12-16-v1",
+    "activation": "not_activated",
+    "context_profiles": {
+      "standard": {
+        "input_per_million_tokens": "1.50",
+        "output_per_million_tokens": "5.50",
+        "tariff_reference": "zuv-1-public-2026-12-16-v1"
+      },
+      "extended": {
+        "input_per_million_tokens": "3.00",
+        "output_per_million_tokens": "8.00",
+        "tariff_reference": "zuv-1-extended-public-2026-12-16-v1"
+      }
+    }
   },
   "discovery": {
     "status": "implemented",
@@ -19,7 +39,9 @@
       "capabilities.version",
       "capabilities.limits.context_window.{profile,serving,effective}",
       "capabilities.limits.max_output_tokens.{profile,serving,effective,recommended}",
-      "capabilities.features.{streaming,cancellation,execution_lookup,tool_calls,reasoning_effort}"
+      "capabilities.features.{streaming,cancellation,execution_lookup,tool_calls,reasoning_effort}",
+      "capabilities.reasoning_efforts",
+      "context_profiles"
     ],
     "not_exposed_fields": [
       "reasoning budget tokens (serving runtime setting, not client-controllable)"
@@ -31,15 +53,15 @@
       "version": "1",
       "limits": {
         "context_window": {
-          "profile": 32768,
+          "profile": 1048576,
           "serving": 98304,
-          "effective": 32768
+          "effective": 98304
         },
         "max_output_tokens": {
-          "profile": 4096,
+          "profile": 16384,
           "serving": 8192,
-          "effective": 4096,
-          "recommended": 4096
+          "effective": 8192,
+          "recommended": 8192
         }
       },
       "features": {
@@ -54,7 +76,7 @@
       "version": "1",
       "limits": {
         "context_window": {
-          "profile": 131072,
+          "profile": 1048576,
           "serving": 98304,
           "effective": 98304
         },
@@ -82,37 +104,33 @@
   "capability_profiles": {
     "commercial": {
       "streaming": true,
-      "tool_calls": false,
-      "max_context_tokens": 32768,
-      "max_output_tokens": 4096,
+      "tool_calls": true,
+      "max_context_tokens": 1048576,
+      "max_output_tokens": 16384,
       "models": [
-        "zuv-0.5"
+        "*"
       ]
     },
     "enterprise": {
       "streaming": true,
-      "tool_calls": false,
-      "max_context_tokens": 131072,
+      "tool_calls": true,
+      "max_context_tokens": 1048576,
       "max_output_tokens": 16384,
       "models": [
-        "zuv-0.5"
+        "*"
       ],
       "note": "requires_operator_provisioning"
     },
     "government": {
       "streaming": true,
-      "tool_calls": false,
-      "max_context_tokens": 131072,
+      "tool_calls": true,
+      "max_context_tokens": 1048576,
       "max_output_tokens": 16384,
       "models": [
-        "zuv-0.5"
+        "*"
       ],
       "note": "requires_operator_provisioning_and_contract"
     }
-  },
-  "fallback_profile": {
-    "max_context_tokens": 32768,
-    "max_output_tokens": 4096
   },
   "draft_release": {
     "release_version": "0.5.0",

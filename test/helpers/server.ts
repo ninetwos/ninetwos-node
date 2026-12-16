@@ -13,6 +13,27 @@ const capabilityFixture = JSON.parse(
 };
 const COMMERCIAL_CAPABILITIES = capabilityFixture.discovery_examples.commercial;
 
+function defaultModelsPayload(): { object: 'list'; data: unknown[] } {
+  return {
+    object: 'list',
+    data: [
+      {
+        id: 'zuv-0.5',
+        object: 'model',
+        owned_by: "NineTwo's",
+        capabilities: COMMERCIAL_CAPABILITIES,
+        reasoning_efforts: ['low', 'medium', 'high'],
+        default_reasoning_effort: 'medium',
+        pricing: {
+          currency: 'USD',
+          input_per_million_tokens: '1.00',
+          output_per_million_tokens: '6.00',
+        },
+      },
+    ],
+  };
+}
+
 function isIdempotencyKey(value: unknown): value is string {
   return (
     typeof value === 'string' &&
@@ -194,6 +215,10 @@ export class TestServer {
   readonly behaviors = new Map<string, ChatBehavior>();
   /** Simulates a model/serving outage; durable replay must still work. */
   servingAvailable = true;
+  /** Authoritative discovery payload; replace in tests to model other models. */
+  modelsPayload: { object: 'list'; data: unknown[] } = defaultModelsPayload();
+  /** Force an explicit discovery failure without a fallback payload. */
+  modelsFailure: { status: number; body: unknown } | null = null;
   private readonly operations = new Map<string, StoredOperation>();
   private readonly byRequestId = new Map<string, StoredOperation>();
   private readonly rateLimitAttempts = new Map<string, number>();
@@ -240,6 +265,8 @@ export class TestServer {
     this.rateLimitAttempts.clear();
     this.requests.length = 0;
     this.servingAvailable = true;
+    this.modelsPayload = defaultModelsPayload();
+    this.modelsFailure = null;
     for (const gate of this.streamGates.values()) gate.release();
     this.streamGates.clear();
     this.releasedStreams.clear();
@@ -323,22 +350,11 @@ export class TestServer {
         sendJson(res, 401, { error: { code: 'invalid_key', message: 'Invalid API key.' } });
         return;
       }
-      sendJson(res, 200, {
-        object: 'list',
-        data: [
-          {
-            id: 'zuv-0.5',
-            object: 'model',
-            owned_by: "NineTwo's",
-            capabilities: COMMERCIAL_CAPABILITIES,
-            pricing: {
-              currency: 'USD',
-              input_per_million_tokens: '$1.00',
-              output_per_million_tokens: '$6.00',
-            },
-          },
-        ],
-      });
+      if (this.modelsFailure) {
+        sendJson(res, this.modelsFailure.status, this.modelsFailure.body);
+        return;
+      }
+      sendJson(res, 200, this.modelsPayload);
       return;
     }
 
@@ -351,14 +367,14 @@ export class TestServer {
       const data = completed.map((op) => ({
         id: randomUUID(),
         execution_id: op.requestId,
-        model: { id: op.model, name: op.model === 'zuv-0.5' ? 'Zuv 0.5' : op.model },
+        model: { id: op.model, name: op.model },
         usage: op.usage,
         finish_reason: op.finishReason,
         outcome: 'completed',
         price: {
           currency: 'USD',
-          input_per_million_tokens: '$1.00',
-          output_per_million_tokens: '$6.00',
+          input_per_million_tokens: '1.00',
+          output_per_million_tokens: '6.00',
         },
         evidence: {
           digest: 'a'.repeat(64),
@@ -456,9 +472,15 @@ export class TestServer {
         return;
       }
       const body = parsed as Record<string, unknown>;
-      if (typeof body.model !== 'string' || body.model.length === 0) {
+      if (
+        typeof body.model !== 'string' ||
+        !/^[a-z0-9][a-z0-9._-]{0,99}$/.test(body.model)
+      ) {
         sendJson(res, 400, {
-          error: { code: 'invalid_model', message: 'A caller-selected model is required.' },
+          error: {
+            code: 'invalid_model',
+            message: 'model must be a registered model identifier.',
+          },
         });
         return;
       }
@@ -550,16 +572,25 @@ export class TestServer {
         });
         return;
       }
+      const contextProfile = body.context_profile;
+      if (
+        contextProfile !== undefined &&
+        (typeof contextProfile !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,49}$/.test(contextProfile))
+      ) {
+        sendJson(res, 400, {
+          error: { code: 'invalid_context_profile', message: 'context_profile must be a valid profile identifier.' },
+        });
+        return;
+      }
       const reasoningEffort = body.reasoning_effort;
       if (
         reasoningEffort !== undefined &&
-        reasoningEffort !== 'low' &&
-        reasoningEffort !== 'xhigh'
+        (typeof reasoningEffort !== 'string' || !/^(?!default$)[a-z][a-z0-9_-]{0,63}$/.test(reasoningEffort))
       ) {
         sendJson(res, 400, {
           error: {
             code: 'invalid_reasoning_effort',
-            message: 'reasoning_effort must be low or xhigh.',
+            message: 'reasoning_effort must be a valid reasoning identifier.',
           },
         });
         return;
@@ -575,6 +606,7 @@ export class TestServer {
       }
       const canonical = canonicalize({
         model: body.model,
+        ...(contextProfile !== undefined ? { context_profile: contextProfile } : {}),
         messages,
         max_completion_tokens: maxTokens,
         stream,

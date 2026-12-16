@@ -26,7 +26,43 @@
       "code": "invalid_model",
       "http": 400,
       "retry": "no",
-      "description": "Only zuv-0.5 is supported."
+      "description": "model must be a registered model identifier."
+    },
+    {
+      "code": "invalid_context_profile",
+      "http": 400,
+      "retry": "no",
+      "description": "The requested context profile is not available for this model."
+    },
+    {
+      "code": "unsupported_parameter",
+      "http": 400,
+      "retry": "no",
+      "description": "The requested compatibility parameter is not supported by this stateless surface."
+    },
+    {
+      "code": "invalid_tool_calls",
+      "http": 400,
+      "retry": "no",
+      "description": "tool_calls is malformed or exceeds the bounded array limit."
+    },
+    {
+      "code": "invalid_tools",
+      "http": 400,
+      "retry": "no",
+      "description": "tools must be a bounded array of function tools."
+    },
+    {
+      "code": "invalid_tool_choice",
+      "http": 400,
+      "retry": "no",
+      "description": "tool_choice/parallel_tool_calls is invalid."
+    },
+    {
+      "code": "invalid_response_format",
+      "http": 400,
+      "retry": "no",
+      "description": "response_format must be text, json_object, or json_schema."
     },
     {
       "code": "invalid_messages",
@@ -80,7 +116,7 @@
       "code": "invalid_reasoning_effort",
       "http": 400,
       "retry": "no",
-      "description": "reasoning_effort must be low or xhigh."
+      "description": "reasoning_effort must be one of the model-supported reasoning modes."
     },
     {
       "code": "invalid_stream_options",
@@ -279,6 +315,12 @@
       "http": 503,
       "retry": "same_key_after_delay",
       "description": "Serving endpoint does not support streaming; retry without stream."
+    },
+    {
+      "code": "serving_profile_unavailable",
+      "http": 503,
+      "retry": "same_key_after_delay",
+      "description": "Serving endpoint cannot satisfy the requested context profile; no smaller profile is substituted."
     },
     {
       "code": "tokenizer_unavailable",
