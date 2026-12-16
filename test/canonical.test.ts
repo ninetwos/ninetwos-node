@@ -214,3 +214,20 @@ test('one model identity carries independent context and reasoning settings', ()
     }
   }
 });
+
+test('reasoning default is represented by omission, not a synthetic default value', () => {
+  const omitted = canonicalChatRequest({
+    model: 'zuv-1',
+    messages: [{ role: 'user', content: 'Hello' }],
+    max_completion_tokens: 8,
+  });
+  const parsed = JSON.parse(omitted.canonicalPayload);
+  assert.equal('reasoning_effort' in parsed, false);
+  assert.throws(
+    () => canonicalChatRequest({
+      model: 'zuv-1', reasoning_effort: 'default',
+      messages: [{ role: 'user', content: 'Hello' }], max_completion_tokens: 8,
+    } as unknown as Parameters<typeof canonicalChatRequest>[0]),
+    (error: unknown) => (error as { code?: string }).code === 'invalid_reasoning_effort',
+  );
+});

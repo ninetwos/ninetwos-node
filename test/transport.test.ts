@@ -54,6 +54,8 @@ test('model discovery returns typed models, dynamic capabilities and sends beare
   assert.equal(result.data[0]?.capabilities.limits.max_output_tokens.recommended, 8192);
   assert.equal(result.data[0]?.capabilities.features.streaming, true);
   assert.equal(result.data[0]?.capabilities.features.reasoning_effort, null);
+  assert.deepEqual(result.data[0]?.reasoning_efforts, ['low', 'medium', 'high']);
+  assert.equal(result.data[0]?.default_reasoning_effort, 'medium');
   const request = server.requests.find((entry) => entry.path === '/v1/models');
   assert.equal(request?.authorization, `Bearer ${apiKey}`);
 

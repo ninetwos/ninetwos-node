@@ -467,6 +467,11 @@ components:
           type: array
           items: { type: string, enum: [low, medium, high, xhigh] }
           description: Model-supported reasoning modes; Zuv 1 is low/medium/high.
+        default_reasoning_effort:
+          type: string
+          nullable: true
+          enum: [low, medium, high, xhigh]
+          description: Selection used when reasoning_effort is omitted. Zuv 1 defaults to medium; null means no declared default.
       additionalProperties: true
     ModelCapabilities:
       type: object
@@ -628,10 +633,12 @@ components:
           enum: [low, medium, high, xhigh]
           description: >-
             Optional model-native reasoning setting. Zuv 1 supports low,
-            medium and high; legacy models may retain historical values.
-            Unsupported values are rejected by model-specific capability
-            validation. The setting is part of the canonical idempotency
-            payload.
+            medium and high; omitting it selects the model's advertised
+            default_reasoning_effort (medium for Zuv 1). The literal
+            `default` is not a wire value. Legacy models may retain historical
+            values. Unsupported values are rejected by model-specific
+            capability validation. The setting is part of the canonical
+            idempotency payload.
         tools:
           type: array
           maxItems: 64

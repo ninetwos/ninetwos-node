@@ -331,6 +331,8 @@ export class TestServer {
             object: 'model',
             owned_by: "NineTwo's",
             capabilities: COMMERCIAL_CAPABILITIES,
+            reasoning_efforts: ['low', 'medium', 'high'],
+            default_reasoning_effort: 'medium',
             pricing: {
               currency: 'USD',
               input_per_million_tokens: '$1.00',

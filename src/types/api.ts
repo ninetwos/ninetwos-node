@@ -169,6 +169,8 @@ export interface Model {
   context_profiles?: ModelContextProfile[];
   /** Convenience projection of capabilities.reasoning_efforts. */
   reasoning_efforts?: ReasoningEffort[];
+  /** Selection used when reasoning_effort is omitted; null means no declared default. */
+  default_reasoning_effort?: ReasoningEffort | null;
 }
 
 export interface ModelList {
