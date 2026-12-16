@@ -5,7 +5,7 @@
  * Public release: https://github.com/ninetwos/ninetwos-docs/releases/tag/public-contract-v0.5.0
  * Vendored snapshot: de2-01-model-agnostic
  * Spec: openapi/platform-de2-01.openapi.yaml
- * Spec SHA-256: 3aaa3e63f88879d0cd8c2182618f00ea6d7a9248764fff30791c9ca2239396e2
+ * Spec SHA-256: 4ba69a4c27affe07ea595ed07b6c7b9b87143e674c39c903c9262ec80751004b
  * Generator: openapi-typescript@7.13.0
  *
  * Regenerate with: npm run generate:types
