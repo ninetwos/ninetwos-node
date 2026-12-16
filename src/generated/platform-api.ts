@@ -5,7 +5,7 @@
  * Public release: https://github.com/ninetwos/ninetwos-docs/releases/tag/public-contract-v0.5.0
  * Vendored snapshot: de2-01-model-agnostic
  * Spec: openapi/platform-de2-01.openapi.yaml
- * Spec SHA-256: 565b97babd4bc3beaf51d0b4931226969026a145b062f504ba3c37b11452a993
+ * Spec SHA-256: 70ca211835bc4d2529d7a7ad68ca16811b65da7d0104a9ae76eaf857b9b07e69
  * Generator: openapi-typescript@7.13.0
  *
  * Regenerate with: npm run generate:types
@@ -153,7 +153,7 @@ export interface components {
             data: components["schemas"]["Model"][];
         };
         Model: {
-            /** @example zuv-0.5 */
+            /** @example registered-model-id */
             id: string;
             /** @enum {string} */
             object: "model";
@@ -162,13 +162,10 @@ export interface components {
             pricing?: components["schemas"]["Pricing"];
             capabilities: components["schemas"]["ModelCapabilities"];
             context_profiles?: components["schemas"]["ModelContextProfile"][];
-            /** @description Model-supported reasoning modes; Zuv 1 is low/medium/high. */
-            reasoning_efforts?: ("low" | "medium" | "high" | "xhigh")[];
-            /**
-             * @description Selection used when reasoning_effort is omitted. Zuv 1 defaults to medium; null means no declared default.
-             * @enum {string|null}
-             */
-            default_reasoning_effort?: "low" | "medium" | "high" | "xhigh" | null;
+            /** @description Model-supported reasoning identifiers. This is authoritative model data and may contain values unknown to this SDK version. */
+            reasoning_efforts?: string[];
+            /** @description Selection used when reasoning_effort is omitted; null means no declared default. Omission is not replaced with a synthetic value. */
+            default_reasoning_effort?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -209,6 +206,10 @@ export interface components {
                  */
                 reasoning_effort: null;
             };
+            /** @description Model-supported reasoning identifiers from authoritative discovery. */
+            reasoning_efforts?: string[];
+            /** @description Declared default for this model; null means no declared default. */
+            default_reasoning_effort?: string | null;
         };
         ModelContextProfile: {
             /** @example standard */
@@ -259,11 +260,8 @@ export interface components {
                  */
                 include_usage: boolean;
             };
-            /**
-             * @description Optional model-native reasoning setting. Zuv 1 supports low, medium and high; omitting it selects the model's advertised default_reasoning_effort (medium for Zuv 1). The literal `default` is not a wire value. Legacy models may retain historical values. Unsupported values are rejected by model-specific capability validation. The setting is part of the canonical idempotency payload.
-             * @enum {string}
-             */
-            reasoning_effort?: "low" | "medium" | "high" | "xhigh";
+            /** @description Optional model-defined reasoning identifier. The caller must use an identifier advertised by the selected model's `reasoning_efforts` in GET /v1/models; the SDK passes unknown future identifiers through unchanged and the gateway performs model-specific validation. Omission remains omission: the SDK does not synthesize `default` or any other value. The literal `default` is a UI-only selection and is rejected on the wire. The setting is part of the canonical idempotency payload. */
+            reasoning_effort?: string;
             tools?: components["schemas"]["FunctionTool"][];
             tool_choice?: ("none" | "auto" | "required") | {
                 /** @enum {string} */
@@ -433,9 +431,9 @@ export interface components {
             /** Format: uuid */
             execution_id?: string;
             model?: {
-                /** @example zuv-0.5 */
+                /** @example registered-model-id */
                 id?: string;
-                /** @example Zuv 0.5 */
+                /** @example Registered model display name */
                 name?: string;
             };
             usage?: {
@@ -652,8 +650,8 @@ export interface operations {
                     tool_choice?: unknown;
                     parallel_tool_calls?: boolean;
                     reasoning?: {
-                        /** @enum {string} */
-                        effort?: "low" | "medium" | "high" | "xhigh";
+                        /** @description Model-defined reasoning identifier from GET /v1/models. */
+                        effort?: string;
                     };
                     text?: {
                         format?: Record<string, never>;

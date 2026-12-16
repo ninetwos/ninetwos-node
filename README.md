@@ -7,7 +7,7 @@
 
 # NineTwo's TypeScript SDK
 
-The official TypeScript/JavaScript SDK for Zuv. Package: `@ninetwos-/sdk`.
+The official TypeScript/JavaScript SDK for NineTwo's inference API. Package: `@ninetwos-/sdk`.
 
 [![npm](https://img.shields.io/npm/v/@ninetwos-/sdk?label=npm)](https://www.npmjs.com/package/@ninetwos-/sdk) [![Node](https://img.shields.io/badge/node-22%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/) [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -31,13 +31,16 @@ const client = new NinetwosClient({
   apiKey: process.env.NINETWOS_API_KEY!,
 });
 
-const model = await client.models.retrieve('zuv-0.5');
+const model = await client.models.retrieve('your-model-id');
+const maxOutput = model.capabilities.limits.max_output_tokens.recommended;
+if (maxOutput === null) {
+  throw new Error('The selected model did not advertise a safe output cap.');
+}
 const completion = await client.chat.completions.create(
   {
     model: model.id,
     messages: [{ role: 'user', content: 'Hello' }],
-    max_completion_tokens:
-      model.capabilities.limits.max_output_tokens.recommended ?? 128,
+    max_completion_tokens: maxOutput,
   },
   { idempotencyKey: 'order-123-attempt-1' },
 );
@@ -78,6 +81,35 @@ never substitutes a model identity.
 | `client.requests.retrieve(id)` | Server-authoritative request lifecycle state. |
 | `client.usage.list({ from, to, key })` | Metered usage and authoritative summary. |
 | `client.operations.get/list/restore` | Inspect or restore recovery state. |
+| `client.agents.list()/retrieve(id)` | Shared agent configurations and library. |
+| `client.agents.create/update/instantiate` | Versioned `ninetwos.agent/v1` configuration management. |
+| `client.agents.executions.create/list/retrieve/cancel` | Queue and inspect durable Agent Core executions. |
+
+### Shared agent configurations
+
+Account and agent calls use a scoped `ntwd_` CLI/device token rather than an
+inference API key. Pass the token as `apiKey`; requests are sent only to the
+configured API origin.
+
+```ts
+const account = new NinetwosClient({
+  apiKey: process.env.NINETWOS_DEVICE_TOKEN,
+  baseUrl: 'https://api.ninetwos.com',
+});
+const { agents, library } = await account.agents.list();
+const agent = await account.agents.create({ config }); // ninetwos.agent/v1
+const execution = await account.agents.executions.create({
+  agentId: agent.id,
+  input: 'Review the authorized repository scope',
+  idempotencyKey: 'review-2026-12-16',
+});
+const status = await account.agents.executions.retrieve(execution.id);
+```
+
+Execution snapshots are immutable versioned configurations. The SDK does not
+contain a second agent runtime and does not fabricate a model when none is
+configured. Custom Agents, library entries, Missions and worker executions all
+use the same account records.
 
 ### Dynamic model capabilities
 
@@ -86,24 +118,33 @@ capability projection. Limits are dynamic; the SDK does not hardcode context or
 output limits.
 
 ```ts
-const model = await client.models.retrieve('zuv-0.5');
+const model = await client.models.retrieve('your-model-id');
 model.capabilities.limits.context_window.effective; // safe client context window
 model.capabilities.limits.max_output_tokens.recommended; // safe output cap
 model.capabilities.features.streaming; // boolean | null
+
+// Reasoning identifiers are model data, not an SDK enum.
+model.reasoning_efforts; // e.g. ['none', 'minimal'] or a future set
+model.default_reasoning_effort; // string | null | undefined
 ```
 
 `effective` and `recommended` are the minimum of profile and serving values
 when both are known. Feature values may be `null` when no authoritative source
 exists. Helper functions `effectiveContextWindow(model)`,
-`recommendedMaxOutputTokens(model)` and `modelFeature(model, flag)` are also
-exported.
+`recommendedMaxOutputTokens(model)`, `modelReasoningEfforts(model)`,
+`modelDefaultReasoningEffort(model)` and `modelFeature(model, flag)` are also
+exported. `modelReasoningEfforts` returns an empty list when discovery
+advertises no reasoning capability, so consumers can omit the control.
+When `reasoning_effort` is omitted the SDK leaves it out of the wire payload.
+The literal `default` is a UI-only selection and is rejected; represent it by
+omitting `reasoning_effort`.
 
 ### Streaming
 
 ```ts
 const stream = await client.chat.completions.stream(
   {
-    model: 'zuv-0.5',
+    model: 'your-model-id',
     messages: [{ role: 'user', content: 'Write a haiku' }],
     max_completion_tokens: 100,
     stream_options: { include_usage: true },

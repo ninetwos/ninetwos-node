@@ -8,7 +8,7 @@ changing reviewed transport or financial semantics.
 - Public contract release: [public-contract-v0.5.0](https://github.com/ninetwos/ninetwos-docs/releases/tag/public-contract-v0.5.0)
 - Vendored snapshot: `de2-01-model-agnostic`
 - Spec: `openapi/platform-de2-01.openapi.yaml`
-- Spec SHA-256: `565b97babd4bc3beaf51d0b4931226969026a145b062f504ba3c37b11452a993`
+- Spec SHA-256: `70ca211835bc4d2529d7a7ad68ca16811b65da7d0104a9ae76eaf857b9b07e69`
 - Fixtures: `openapi/fixtures/*.json`
 
 ## Replaceable surface
@@ -59,7 +59,9 @@ root, so replacing it cannot accidentally change the stable SDK surface.
 ### Identity and canonicalization
 
 - `model` is required and caller-selected. The SDK sends it unchanged and never
-  substitutes a model identity or default.
+  substitutes a model identity or default. `reasoning_effort` is structurally
+  validated as a model-defined identifier, not matched against a consumer
+  enum.
 - `POST /v1/chat/completions` requires `Idempotency-Key` with 1–200 printable,
   non-whitespace characters. Blank/control/whitespace keys are rejected with
   `400 idempotency_key_required`.
@@ -88,9 +90,18 @@ root, so replacing it cannot accidentally change the stable SDK surface.
   dynamic values, not protocol constants. The SDK never hardcodes them.
 - `features.{streaming,cancellation,execution_lookup,tool_calls}` may be
   `null`; `reasoning_effort` is not advertised as an authoritative flag.
+- Reasoning identifiers and defaults are model data. The SDK validates only
+  the wire-safe identifier shape and passes `none`, `minimal`, `xhigh`, `max`,
+  and future values through unchanged; omission remains omitted. The literal
+  `default` is a UI-only selection and is rejected on the wire. There is no
+  model-generation fallback or synthetic default reasoning mode.
 - The SDK exposes these values through `models.list()`, `models.retrieve(id)`,
   `models.capabilities(id)` and the `effectiveContextWindow`,
-  `recommendedMaxOutputTokens` and `modelFeature` helpers.
+  `recommendedMaxOutputTokens`, `modelReasoningEfforts`,
+  `modelDefaultReasoningEffort` and `modelFeature` helpers.
+- Discovery HTTP failures and malformed discovery payloads are surfaced
+  explicitly. The SDK never fabricates a model, pricing, or capability
+  metadata and never falls back to the first listed model.
 
 ### Coded errors and retry classes
 

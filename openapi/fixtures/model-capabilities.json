@@ -8,11 +8,23 @@
   },
   "zuv1_pricing": {
     "currency": "USD",
-    "input_per_million_tokens": "2.75",
-    "output_per_million_tokens": "7.85",
+    "input_per_million_tokens": "1.50",
+    "output_per_million_tokens": "5.50",
     "cache": "inclusive at input rate",
     "tariff_reference": "zuv-1-public-2026-12-16-v1",
-    "activation": "not_activated"
+    "activation": "not_activated",
+    "context_profiles": {
+      "standard": {
+        "input_per_million_tokens": "1.50",
+        "output_per_million_tokens": "5.50",
+        "tariff_reference": "zuv-1-public-2026-12-16-v1"
+      },
+      "extended": {
+        "input_per_million_tokens": "3.00",
+        "output_per_million_tokens": "8.00",
+        "tariff_reference": "zuv-1-extended-public-2026-12-16-v1"
+      }
+    }
   },
   "discovery": {
     "status": "implemented",

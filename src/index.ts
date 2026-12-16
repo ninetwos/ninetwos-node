@@ -5,6 +5,23 @@ export {
   type ResolvedRecoveryOptions,
 } from './client.js';
 export { Operation } from './idempotency/operation.js';
+export { AgentsResource, AgentExecutionsResource } from './resources/agents.js';
+export type {
+  Agent,
+  AgentDefinition,
+  AgentDetail,
+  AgentExecution,
+  AgentExecutionLocation,
+  AgentLibraryEntry,
+  AgentLifecycle,
+  AgentList,
+  AgentScope,
+  AgentVersion,
+  CreateAgentInput,
+  ExecuteAgentInput,
+  InstantiateAgentInput,
+  UpdateAgentInput,
+} from './types/agents.js';
 export type {
   OperationCallOptions,
   RecoveryCallOptions,
@@ -27,10 +44,23 @@ export {
   effectiveContextWindow,
   effectiveMaxOutputTokens,
   modelCapabilities,
+  modelDefaultReasoningEffort,
   modelFeature,
+  modelHasReasoningControl,
   modelLimits,
+  modelReasoningEfforts,
+  modelSupportsReasoningEffort,
   recommendedMaxOutputTokens,
 } from './capabilities.js';
+export {
+  MODEL_ID_PATTERN,
+  REASONING_EFFORT_PATTERN,
+  RESERVED_REASONING_EFFORTS,
+  isValidModelId,
+  isValidReasoningEffort,
+  isValidReasoningEffortIdentifier,
+} from './model-identifiers.js';
+export { parseModelEntry, parseModelList } from './model-discovery.js';
 export {
   NinetwosError,
   APIError,

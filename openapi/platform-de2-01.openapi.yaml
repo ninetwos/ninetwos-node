@@ -3,7 +3,7 @@ info:
   title: NINETWO'S Public API
   version: 0.5.0
   description: |
-    Public, model-agnostic OpenAI-compatible inference API for NINETWO'S registered models, including Zuv 1.
+    Public, model-agnostic OpenAI-compatible inference API for NINETWO'S registered models.
 
     Canonical origin: https://api.ninetwos.com
 
@@ -21,10 +21,10 @@ info:
       constants. They are exposed through the versioned `capabilities` projection
       on each model and enforced server-side from the caller's capability
       profile. Do not hardcode 4096/8192/512 or model identity.
-    * `reasoning_effort` is a model setting. Zuv 1 supports `low`, `medium`
-      and `high`; historical models may retain their own supported values.
-      `reasoning_content` is an unmodelled backend passthrough, not a stable
-      gateway field.
+    * `reasoning_effort` is a model-defined setting. Supported identifiers and
+      the optional default come from `GET /v1/models`; consumers must not
+      hardcode a provider-wide enum. `reasoning_content` is an unmodelled
+      backend passthrough, not a stable gateway field.
     * Financial idempotency is keyed by `Idempotency-Key` and the canonical
       validated payload. Retry uncertain outcomes with the SAME key and
       identical payload; never blind-restart with a new key. Durable replay is
@@ -93,6 +93,7 @@ x-capability-discovery:
     - Use capabilities.limits.max_output_tokens.recommended as the client output cap.
     - Use capabilities.limits.context_window.effective as the safe context window.
     - Feature values may be null when no authoritative source exists. reasoning_effort is accepted by the protocol but is not advertised as an authoritative capability flag.
+    - Reasoning identifiers are model data: use each model's reasoning_efforts and optional default_reasoning_effort; never substitute a fixed consumer enum.
     - Handle validation errors and finish_reason=length even when using the recommended cap.
   defect: DE-00A-03 resolved
 paths:
@@ -284,7 +285,9 @@ paths:
                 reasoning:
                   type: object
                   properties:
-                    effort: { type: string, enum: [low, medium, high, xhigh] }
+                    effort:
+                      type: string
+                      description: Model-defined reasoning identifier from GET /v1/models.
                 text:
                   type: object
                   properties:
@@ -452,7 +455,7 @@ components:
       type: object
       required: [id, object, owned_by, capabilities]
       properties:
-        id: { type: string, example: zuv-0.5 }
+        id: { type: string, example: registered-model-id }
         object: { type: string, enum: [model] }
         owned_by: { type: string, example: NINETWO’s }
         pricing:
@@ -465,13 +468,16 @@ components:
             $ref: '#/components/schemas/ModelContextProfile'
         reasoning_efforts:
           type: array
-          items: { type: string, enum: [low, medium, high, xhigh] }
-          description: Model-supported reasoning modes; Zuv 1 is low/medium/high.
+          items: { type: string }
+          description: >-
+            Model-supported reasoning identifiers. This is authoritative
+            model data and may contain values unknown to this SDK version.
         default_reasoning_effort:
           type: string
           nullable: true
-          enum: [low, medium, high, xhigh]
-          description: Selection used when reasoning_effort is omitted. Zuv 1 defaults to medium; null means no declared default.
+          description: >-
+            Selection used when reasoning_effort is omitted; null means no
+            declared default. Omission is not replaced with a synthetic value.
       additionalProperties: true
     ModelCapabilities:
       type: object
@@ -534,6 +540,14 @@ components:
               nullable: true
               enum: [null]
               description: No authoritative reasoning capability flag; null means not advertised.
+        reasoning_efforts:
+          type: array
+          items: { type: string }
+          description: Model-supported reasoning identifiers from authoritative discovery.
+        default_reasoning_effort:
+          type: string
+          nullable: true
+          description: Declared default for this model; null means no declared default.
     ModelContextProfile:
       type: object
       required: [id, display_name, context_window, max_output_tokens, default, qualification]
@@ -630,15 +644,16 @@ components:
             `invalid_stream_options`.
         reasoning_effort:
           type: string
-          enum: [low, medium, high, xhigh]
+          pattern: '^(?!default$)[a-z][a-z0-9_-]{0,63}$'
           description: >-
-            Optional model-native reasoning setting. Zuv 1 supports low,
-            medium and high; omitting it selects the model's advertised
-            default_reasoning_effort (medium for Zuv 1). The literal
-            `default` is not a wire value. Legacy models may retain historical
-            values. Unsupported values are rejected by model-specific
-            capability validation. The setting is part of the canonical
-            idempotency payload.
+            Optional model-defined reasoning identifier. The caller must use
+            an identifier advertised by the selected model's
+            `reasoning_efforts` in GET /v1/models; the SDK passes unknown
+            future identifiers through unchanged and the gateway performs
+            model-specific validation. Omission remains omission: the SDK does
+            not synthesize `default` or any other value. The literal `default`
+            is a UI-only selection and is rejected on the wire. The setting is
+            part of the canonical idempotency payload.
         tools:
           type: array
           maxItems: 64
@@ -908,8 +923,8 @@ components:
         model:
           type: object
           properties:
-            id: { type: string, example: zuv-0.5 }
-            name: { type: string, example: Zuv 0.5 }
+            id: { type: string, example: registered-model-id }
+            name: { type: string, example: Registered model display name }
         usage:
           type: object
           properties:

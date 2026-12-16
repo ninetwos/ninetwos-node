@@ -31,6 +31,7 @@ import {
 } from './idempotency/operation.js';
 import { ChatCompletions } from './resources/chat.js';
 import { ModelsResource } from './resources/models.js';
+import { AgentsResource } from './resources/agents.js';
 import { OperationsResource } from './resources/operations.js';
 import type { RequestOptions } from './resources/options.js';
 import { RequestsResource } from './resources/requests.js';
@@ -211,6 +212,7 @@ function isAmbiguousRecoverable(error: NinetwosError): boolean {
  */
 export class NinetwosClient implements OperationHost {
   readonly models: ModelsResource;
+  readonly agents: AgentsResource;
   readonly chat: { completions: ChatCompletions };
   readonly requests: RequestsResource;
   readonly usage: UsageResource;
@@ -282,6 +284,7 @@ export class NinetwosClient implements OperationHost {
     });
 
     this.models = new ModelsResource(this);
+    this.agents = new AgentsResource(this);
     this.chat = { completions: new ChatCompletions(this) };
     this.requests = new RequestsResource(this);
     this.usage = new UsageResource(this);

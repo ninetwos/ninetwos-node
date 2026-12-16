@@ -171,7 +171,11 @@ test('strict structural validation rejects malformed envelopes and stream types'
     [{ ...valid, temperature: 3 }, 'invalid_temperature'],
     [{ ...valid, top_p: -1 }, 'invalid_top_p'],
     [{ ...valid, stop: ['a', 'b', 'c', 'd', 'e'] }, 'invalid_stop'],
-    [{ ...valid, reasoning_effort: 'minimal' }, 'invalid_reasoning_effort'],
+    [{ ...valid, reasoning_effort: '' }, 'invalid_reasoning_effort'],
+    [{ ...valid, reasoning_effort: 'default' }, 'invalid_reasoning_effort'],
+    [{ ...valid, reasoning_effort: 'Invalid Effort' }, 'invalid_reasoning_effort'],
+    [{ ...valid, reasoning_effort: '1future' }, 'invalid_reasoning_effort'],
+    [{ ...valid, reasoning_effort: 'a'.repeat(65) }, 'invalid_reasoning_effort'],
     [{ ...valid, context_profile: 'Invalid Profile' }, 'invalid_context_profile'],
   ];
   for (const [input, code] of cases) {
@@ -215,19 +219,81 @@ test('one model identity carries independent context and reasoning settings', ()
   }
 });
 
-test('reasoning default is represented by omission, not a synthetic default value', () => {
+test('reasoning identifiers are model-defined strings and omission stays omitted', () => {
+  for (const reasoningEffort of [
+    'none',
+    'minimal',
+    'low',
+    'medium',
+    'high',
+    'xhigh',
+    'max',
+    'future_mode',
+  ]) {
+    const canonical = canonicalChatRequest({
+      model: 'zuv-100',
+      reasoning_effort: reasoningEffort,
+      messages: [{ role: 'user', content: 'Hello' }],
+      max_completion_tokens: 8,
+    });
+    const parsed = JSON.parse(canonical.canonicalPayload);
+    assert.equal(parsed.model, 'zuv-100');
+    assert.equal(parsed.reasoning_effort, reasoningEffort);
+  }
+
   const omitted = canonicalChatRequest({
-    model: 'zuv-1',
+    model: 'future-model',
     messages: [{ role: 'user', content: 'Hello' }],
     max_completion_tokens: 8,
   });
-  const parsed = JSON.parse(omitted.canonicalPayload);
-  assert.equal('reasoning_effort' in parsed, false);
+  assert.equal('reasoning_effort' in JSON.parse(omitted.canonicalPayload), false);
+});
+
+test('model ids are structurally validated strings without generation fallbacks', () => {
+  for (const model of ['model-a', 'test-model-a', 'zuv-100', 'future.model_1']) {
+    const canonical = canonicalChatRequest({
+      model,
+      messages: [{ role: 'user', content: 'Hello' }],
+      max_completion_tokens: 8,
+    });
+    assert.equal(JSON.parse(canonical.canonicalPayload).model, model);
+  }
+
+  for (const model of ['', 'Invalid Model', '-future', 'a'.repeat(101)]) {
+    assert.throws(
+      () =>
+        canonicalChatRequest({
+          model,
+          messages: [{ role: 'user', content: 'Hello' }],
+          max_completion_tokens: 8,
+        }),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, 'invalid_model');
+        return true;
+      },
+    );
+  }
+});
+
+test('default reasoning literal is UI-only and rejected on the wire', () => {
   assert.throws(
-    () => canonicalChatRequest({
-      model: 'zuv-1', reasoning_effort: 'default',
-      messages: [{ role: 'user', content: 'Hello' }], max_completion_tokens: 8,
-    } as unknown as Parameters<typeof canonicalChatRequest>[0]),
-    (error: unknown) => (error as { code?: string }).code === 'invalid_reasoning_effort',
+    () =>
+      canonicalChatRequest({
+        model: 'future-model',
+        reasoning_effort: 'default',
+        messages: [{ role: 'user', content: 'Hello' }],
+        max_completion_tokens: 8,
+      }),
+    (error: unknown) => {
+      assert.equal((error as { code?: string }).code, 'invalid_reasoning_effort');
+      return true;
+    },
   );
+
+  const omitted = canonicalChatRequest({
+    model: 'future-model',
+    messages: [{ role: 'user', content: 'Hello' }],
+    max_completion_tokens: 8,
+  });
+  assert.equal('reasoning_effort' in JSON.parse(omitted.canonicalPayload), false);
 });

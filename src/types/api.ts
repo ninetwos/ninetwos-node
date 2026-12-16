@@ -10,7 +10,15 @@
 
 export type ChatRole = 'system' | 'user' | 'assistant';
 
-export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
+/**
+ * Model-defined reasoning identifier.
+ *
+ * This is intentionally a validated string rather than a consumer enum:
+ * `GET /v1/models` advertises the identifiers each model supports, including
+ * future values the SDK does not know about. Structural validation lives in
+ * `isValidReasoningEffort`.
+ */
+export type ReasoningEffort = string;
 
 export interface ChatMessage {
   role: ChatRole;
@@ -148,6 +156,8 @@ export interface ModelCapabilities {
   features: ModelFeatures;
   /** Model-supported reasoning modes; independent of model identity. */
   reasoning_efforts?: ReasoningEffort[];
+  /** Selection used when reasoning_effort is omitted; null means no declared default. */
+  default_reasoning_effort?: ReasoningEffort | null;
 }
 
 export interface ModelContextProfile {
@@ -157,6 +167,8 @@ export interface ModelContextProfile {
   max_output_tokens: number;
   default: boolean;
   qualification: 'unqualified' | 'qualified' | 'retired';
+  /** Profile-specific price when the registry defines one; never inferred from another profile. */
+  pricing?: ModelPricing;
 }
 
 export interface Model {

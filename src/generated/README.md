@@ -6,7 +6,7 @@
 - Public contract: [public-contract-v0.5.0](https://github.com/ninetwos/ninetwos-docs/releases/tag/public-contract-v0.5.0)
 - Vendored snapshot: `de2-01-model-agnostic`
 - Spec: `openapi/platform-de2-01.openapi.yaml`
-- Spec SHA-256: `565b97babd4bc3beaf51d0b4931226969026a145b062f504ba3c37b11452a993`
+- Spec SHA-256: `70ca211835bc4d2529d7a7ad68ca16811b65da7d0104a9ae76eaf857b9b07e69`
 - Generator: `openapi-typescript@7.13.0` (pinned dev dependency)
 - The file is committed so builds are hermetic.
 

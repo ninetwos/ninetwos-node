@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { InvalidRequestError } from '../errors.js';
+import { isValidModelId, isValidReasoningEffort } from '../model-identifiers.js';
 import type {
   ChatCompletionRequest,
   ChatMessage,
+  ReasoningEffort,
   StreamOptions,
 } from '../types/api.js';
 
@@ -175,8 +177,11 @@ export function canonicalChatRequest(input: ChatCompletionRequest): CanonicalCha
   }
   const candidate = input as unknown as Record<string, unknown>;
 
-  if (typeof candidate.model !== 'string' || candidate.model.length === 0) {
-    return invalid('invalid_model', 'A caller-selected model is required.');
+  if (!isValidModelId(candidate.model)) {
+    return invalid(
+      'invalid_model',
+      'model must be a registered model identifier (lowercase letters, digits, dot, underscore or hyphen).',
+    );
   }
 
   const contextProfile = candidate.context_profile;
@@ -231,14 +236,11 @@ export function canonicalChatRequest(input: ChatCompletionRequest): CanonicalCha
     return invalid('invalid_stop', 'stop must be an array of at most 4 strings.');
   }
   const reasoningEffort = candidate.reasoning_effort;
-  if (
-    reasoningEffort !== undefined &&
-    reasoningEffort !== 'low' &&
-    reasoningEffort !== 'medium' &&
-    reasoningEffort !== 'high' &&
-    reasoningEffort !== 'xhigh'
-  ) {
-    return invalid('invalid_reasoning_effort', 'reasoning_effort is not a supported reasoning mode.');
+  if (reasoningEffort !== undefined && !isValidReasoningEffort(reasoningEffort)) {
+    return invalid(
+      'invalid_reasoning_effort',
+      'reasoning_effort must be a valid model-defined reasoning identifier; "default" is a UI-only selection.',
+    );
   }
 
   const streamOptions = normalizeStreamOptions(candidate.stream_options);
@@ -252,7 +254,7 @@ export function canonicalChatRequest(input: ChatCompletionRequest): CanonicalCha
     ...(topP !== undefined ? { top_p: topP as number } : {}),
     ...(stop !== undefined ? { stop: [...(stop as string[])] } : {}),
     ...(reasoningEffort !== undefined
-      ? { reasoning_effort: reasoningEffort as 'low' | 'medium' | 'high' | 'xhigh' }
+      ? { reasoning_effort: reasoningEffort as ReasoningEffort }
       : {}),
     // Preserve the caller's stream_options exactly; the server hashes it as
     // supplied. In particular, do not inject include_usage=true.
